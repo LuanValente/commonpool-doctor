@@ -32,26 +32,6 @@
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-antrun-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>embed-bootstrap-jar</id>
-            <phase>prepare-package</phase>
-            <goals>
-              <goal>run</goal>
-            </goals>
-            <configuration>
-              <target>
-                <mkdir dir="${project.build.outputDirectory}/META-INF/cpd"/>
-                <copy file="${project.basedir}/../bootstrap/target/commonpool-doctor-bootstrap-${project.version}.jar"
-                      tofile="${project.build.outputDirectory}/META-INF/cpd/bootstrap.jar"/>
-              </target>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
         <executions>
           <execution>
@@ -88,6 +68,7 @@
                     <Agent-Class>dev.commonpooldoctor.agent.CpdAgent</Agent-Class>
                     <Can-Retransform-Classes>true</Can-Retransform-Classes>
                     <Can-Redefine-Classes>false</Can-Redefine-Classes>
+                    <Multi-Release>true</Multi-Release>
                     <Implementation-Version>${project.version}</Implementation-Version>
                   </manifestEntries>
                 </transformer>
@@ -104,6 +85,65 @@
                   </excludes>
                 </filter>
               </filters>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>embed-bootstrap-jar</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <mkdir dir="${project.build.outputDirectory}/META-INF/cpd"/>
+                <copy file="${project.basedir}/../bootstrap/target/commonpool-doctor-bootstrap-${project.version}.jar"
+                      tofile="${project.build.outputDirectory}/META-INF/cpd/bootstrap.jar"/>
+              </target>
+            </configuration>
+          </execution>
+          <execution>
+            <id>relocate-multi-release</id>
+            <phase>package</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <!-- O shade 3.6.2 reloca o bytecode das entradas META-INF/versions/9 e
+                     /24, mas nao renomeia o caminho. Corrigimos o caminho para o
+                     pacote relocado e reempacotamos com Multi-Release: true. -->
+                <property name="cpd.agent.jar" value="${project.build.directory}/${project.build.finalName}.jar"/>
+                <property name="cpd.fix.dir" value="${project.build.directory}/shade-fix"/>
+                <delete dir="${cpd.fix.dir}"/>
+                <mkdir dir="${cpd.fix.dir}"/>
+                <unzip src="${cpd.agent.jar}" dest="${cpd.fix.dir}"/>
+                <copy file="${cpd.fix.dir}/META-INF/MANIFEST.MF"
+                      tofile="${project.build.directory}/shade-manifest.mf" overwrite="true"/>
+                <delete file="${cpd.fix.dir}/META-INF/MANIFEST.MF"/>
+                <move todir="${cpd.fix.dir}/META-INF/versions/9/dev/commonpooldoctor/shaded">
+                  <fileset dir="${cpd.fix.dir}/META-INF/versions/9">
+                    <include name="net/bytebuddy/**"/>
+                  </fileset>
+                </move>
+                <delete dir="${cpd.fix.dir}/META-INF/versions/9/net"/>
+                <move todir="${cpd.fix.dir}/META-INF/versions/24/dev/commonpooldoctor/shaded">
+                  <fileset dir="${cpd.fix.dir}/META-INF/versions/24">
+                    <include name="net/bytebuddy/**"/>
+                  </fileset>
+                </move>
+                <delete dir="${cpd.fix.dir}/META-INF/versions/24/net"/>
+                <delete file="${cpd.agent.jar}"/>
+                <jar destfile="${cpd.agent.jar}" basedir="${cpd.fix.dir}"
+                     manifest="${project.build.directory}/shade-manifest.mf"/>
+                <delete dir="${cpd.fix.dir}"/>
+                <delete file="${project.build.directory}/shade-manifest.mf"/>
+              </target>
             </configuration>
           </execution>
         </executions>
