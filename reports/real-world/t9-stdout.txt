@@ -1,0 +1,16 @@
+PID=10984
+preload-forkjoin: sum=120
+bootstrap loaders: Bridge=null TraceSnapshot=null
+request thread: main mdc antes={requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep}
+worker ForkJoinPool.commonPool-worker-2 tarefa 0 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+worker ForkJoinPool.commonPool-worker-3 tarefa 1 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+worker ForkJoinPool.commonPool-worker-7 tarefa 2 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+worker ForkJoinPool.commonPool-worker-4 tarefa 3 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+worker ForkJoinPool.commonPool-worker-6 tarefa 4 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+worker main tarefa 5 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-1 tarefa 6 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+worker ForkJoinPool.commonPool-worker-5 tarefa 7 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=null
+itens com snapshot valido: 8/8
+MDC depois do join: {requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep}
+MDC intacto: true
+GET /cpu sum=480000213 itens=10000
