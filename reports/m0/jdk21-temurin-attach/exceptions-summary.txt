@@ -1,1 +1,1 @@
--Xlog:exceptions=info (attach): 0 excecoes do agente; 31 NoSuchMethodError internos do JDK (MethodHandle linkage, capturados)
+-Xlog:exceptions=info (attach): 0 excecoes do agente; 30 NoSuchMethodError internos do JDK (MethodHandle linkage, capturados)

@@ -1,70 +1,76 @@
-[0.115s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bdafb98}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, int, int, int, int)'> (0x000000008bdafb98) 
+[0.251s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bdafbb8}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, int, int, int, int)'> (0x000000008bdafbb8) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.148s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc2e910}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, java.lang.Object, int, int, int, int)'> (0x000000008bc2e910) 
+for thread 0x00000235d935b440
+[0.313s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc34648}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, java.lang.Object, int, int, int, int)'> (0x000000008bc34648) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.499s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be34568}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.newInvokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be34568) 
+for thread 0x00000235d935b440
+[0.717s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be31ea0}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.newInvokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be31ea0) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.500s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be3a1d0}: 'void java.lang.invoke.DirectMethodHandle$Holder.invokeStatic(java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be3a1d0) 
+for thread 0x00000235d935b440
+[0.718s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be37b08}: 'void java.lang.invoke.DirectMethodHandle$Holder.invokeStatic(java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be37b08) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.500s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be3d978}: 'void java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be3d978) 
+for thread 0x00000235d935b440
+[0.718s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be3b2b0}: 'void java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be3b2b0) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.501s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be41800}: 'void java.lang.invoke.Invokers$Holder.invoke_MT(java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be41800) 
+for thread 0x00000235d935b440
+[0.719s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008be3f138}: 'void java.lang.invoke.Invokers$Holder.invoke_MT(java.lang.Object, java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008be3f138) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.523s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd142c0}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object)'> (0x000000008bd142c0) 
+for thread 0x00000235d935b440
+[0.740s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd12680}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object)'> (0x000000008bd12680) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.525s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd232d8}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, java.lang.Object, long, java.lang.Object)'> (0x000000008bd232d8) 
+for thread 0x00000235d935b440
+[0.742s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd21698}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeStaticInit(java.lang.Object, java.lang.Object, long, java.lang.Object)'> (0x000000008bd21698) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.525s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd29698}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.newInvokeSpecial(java.lang.Object, java.lang.Object, long)'> (0x000000008bd29698) 
+for thread 0x00000235d935b440
+[0.743s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd27a58}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.newInvokeSpecial(java.lang.Object, java.lang.Object, long)'> (0x000000008bd27a58) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.525s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd2cf60}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, long, java.lang.Object)'> (0x000000008bd2cf60) 
+for thread 0x00000235d935b440
+[0.743s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bd2b320}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, long, java.lang.Object)'> (0x000000008bd2b320) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-PID=28068
+for thread 0x00000235d935b440
+PID=32444
 bootstrap loaders: Bridge=null TraceSnapshot=null
 request thread: main mdc antes={requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep}
-[0.562s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bdbf858}: 'java.lang.Object java.lang.invoke.Invokers$Holder.invoke_MT(java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008bdbf858) 
+[0.757s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bdbdc00}: 'java.lang.Object java.lang.invoke.Invokers$Holder.invoke_MT(java.lang.Object, java.lang.Object, java.lang.Object)'> (0x000000008bdbdc00) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.574s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc242c0}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bc242c0) 
+for thread 0x00000235d935b440
+[0.763s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bb1b998}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bb1b998) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13c7d0
-[0.574s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bcaf830}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bcaf830) 
+for thread 0x00000235fc9f6860
+[0.763s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bde5dc8}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bde5dc8) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13b8a0
-[0.574s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bcfb958}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bcfb958) 
+for thread 0x00000235d935b440
+[0.763s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc54d50}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bc54d50) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13cce0
-[0.575s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bcff010}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bcff010) 
+for thread 0x00000235fc8ad7d0
+[0.763s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bb68fa0}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bb68fa0) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13cce0
-[0.575s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bdf6760}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bdf6760) 
+for thread 0x00000235fc84a5b0
+[0.764s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bbf9438}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bbf9438) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bf3c9b330
-[0.574s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bb0e458}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bb0e458) 
+for thread 0x00000235fc74ec70
+[0.763s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc19530}: 'java.lang.Object java.lang.invoke.DirectMethodHandle$Holder.invokeSpecial(java.lang.Object, java.lang.Object, java.lang.Object, int, java.lang.Object)'> (0x000000008bc19530) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13bdb0
-[0.576s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bb11b10}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bb11b10) 
+for thread 0x00000235fc8ad2f0
+[0.764s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc58408}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bc58408) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13bdb0
-[0.583s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bbb4750}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bbb4750) 
+for thread 0x00000235fc8ad7d0
+[0.764s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bb6c658}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bb6c658) 
 thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
-for thread 0x0000011bda13d1f0
+for thread 0x00000235fc84a5b0
+[0.764s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bbfcaf0}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bbfcaf0) 
+thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
+for thread 0x00000235fc74ec70
+[0.764s][info][exceptions] Exception <a 'java/lang/NoSuchMethodError'{0x000000008bc1cbe8}: 'java.lang.Object java.lang.invoke.Invokers$Holder.linkToTargetMethod(java.lang.Object, int, java.lang.Object, java.lang.Object)'> (0x000000008bc1cbe8) 
+thrown [s\src\hotspot\share\interpreter\linkResolver.cpp, line 759]
+for thread 0x00000235fc8ad2f0
 MDC depois do join: {requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep}
 MDC intacto: true
-worker ForkJoinPool.commonPool-worker-4 tarefa 0 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
+worker ForkJoinPool.commonPool-worker-5 tarefa 0 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
 worker ForkJoinPool.commonPool-worker-3 tarefa 1 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
 worker ForkJoinPool.commonPool-worker-7 tarefa 2 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
 worker ForkJoinPool.commonPool-worker-1 tarefa 3 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
-worker ForkJoinPool.commonPool-worker-5 tarefa 4 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
+worker ForkJoinPool.commonPool-worker-4 tarefa 4 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
 worker ForkJoinPool.commonPool-worker-2 tarefa 5 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
 worker ForkJoinPool.commonPool-worker-6 tarefa 6 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
 worker main tarefa 7 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=/sleep, otelContext=null]
