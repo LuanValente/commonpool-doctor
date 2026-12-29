@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "1",
+  "tool": {"name": "commonpool-doctor", "version": "0.2.0-SNAPSHOT"},
+  "generatedAt": "2026-12-29T23:31:01.823280900Z",
+  "files": ["r2a.jfr"],
+  "agent": {"mode": "FIELD", "jdk": "21.0.13.1 21.0.13.1+2-LTS", "propagate": "mdc", "blockThresholdMs": 10, "poolScope": "common"},
+  "window": {"start": "2026-12-29T23:30:46.673Z", "end": "2026-12-29T23:30:51.371Z"},
+  "summary": {"endpointsWithBlocking": 1, "blockEvents": 80, "blockedMs": 12861, "blockedMsPerRequestP95": 836, "blockedMsPerRequestP99": 836, "requestsAffected": 16, "starvationEpisodes": 0, "unattributedEvents": 245, "unattributedMs": 33955, "parallelism": 7, "poolSize": 0},
+  "endpoints": [
+    {"endpoint": "GET /work", "events": 80, "blockedMs": 12861, "p95EventMs": 167, "maxRequestMs": 836, "requestsAffected": 16, "stacks": [{"signature": "Interpreted.afterSleep(Interpreted.java:474)", "count": 80, "totalMs": 12861, "frames": ["Interpreted.afterSleep(Interpreted.java:474)", "Interpreted.sleep(Interpreted.java:512)", "Interpreted.lambda$handle$0(Interpreted.java:40)", "Interpreted.accept(Interpreted:-1)", "Interpreted.accept(Interpreted.java:205)", "Interpreted.forEachRemaining(Interpreted.java:104)", "Interpreted.forEachRemaining(Interpreted.java:712)", "Interpreted.copyInto(Interpreted.java:509)", "Interpreted.compute(Interpreted.java:291)", "Interpreted.exec(Interpreted.java:754)", "Interpreted.doExec(Interpreted.java:387)", "Interpreted.topLevelExec(Interpreted.java:1312)"], "framesOmitted": 3}] }
+  ],
+  "episodes": [],
+  "unattributed": {"events": 245, "ms": 33955, "reasons": {"outsideTask": 245}, "stacks": []},
+  "requests": []
+}
