@@ -11,6 +11,10 @@ import java.util.function.Supplier;
  * <p>Nenhum método propaga exceção: tudo é protegido por try/catch (Throwable).
  * A guarda GUARD é por thread e cobre a execução do bridge (captura/enter/exit),
  * não o corpo de exec() da tarefa.</p>
+ *
+ * <p>O {@link TaskListener} (registrado pelo agente) é chamado dentro de
+ * {@code enter}/{@code exit} <b>só quando o enter não foi {@code SKIP}</b>:
+ * empilha e desempilha sempre juntos (doc 06 §2).</p>
  */
 public final class Bridge {
     /** Pilha lógica de execução: qual snapshot está ativo nesta thread agora. */
@@ -27,6 +31,8 @@ public final class Bridge {
 
     private static volatile Supplier<Object> boundaryCapture;
     private static volatile Function<Object, AutoCloseable> appContextAttacher;
+    private static volatile TaskListener taskListener;
+    private static volatile TaskContextMap contextMap;
     private static volatile boolean installed;
 
     private Bridge() {
@@ -43,6 +49,33 @@ public final class Bridge {
             installed = true;
         } catch (Throwable ignored) {
             // nunca propaga
+        }
+    }
+
+    /** Registra o listener de tarefas (agente) e o mapa de contexto do modo MAP. */
+    public static void initTaskTracking(TaskListener listener, TaskContextMap map) {
+        try {
+            taskListener = listener;
+            contextMap = map;
+            installed = true;
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
+    }
+
+    public static TaskListener taskListener() {
+        try {
+            return taskListener;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static TaskContextMap contextMap() {
+        try {
+            return contextMap;
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -101,9 +134,10 @@ public final class Bridge {
      *
      * <p>Se a tarefa não tem ctx (ex.: invoke() na thread chamadora), herda o CURRENT
      * atual; sem CURRENT, captura na borda apenas para os filhos/herança, sem tocar
-     * em MDC/OTel do app. Retorna SKIP se a guarda estiver ativa.</p>
+     * em MDC/OTel do app. Retorna SKIP se a guarda estiver ativa — nesse caso o
+     * listener <b>não</b> é chamado (nem no enter, nem no exit correspondente).</p>
      */
-    public static Object enter(Object ctxOfTask) {
+    public static Object enter(Object task, Object ctxOfTask) {
         try {
             if (isGuarded()) {
                 return SKIP;
@@ -128,6 +162,14 @@ public final class Bridge {
                 } else {
                     CURRENT.set(effective);
                 }
+                TaskListener listener = taskListener;
+                if (listener != null) {
+                    try {
+                        listener.enter(task, effective);
+                    } catch (Throwable ignored) {
+                        // listener nunca quebra o app
+                    }
+                }
                 return prev;
             } finally {
                 GUARD.set(Boolean.FALSE);
@@ -139,7 +181,7 @@ public final class Bridge {
 
     /**
      * Aplica o contexto do app (MDC/OTel) quando a propagação está ligada.
-     * No M0 o attacher é null (propagate=off): devolve null sem tocar em nada.
+     * No M1 o attacher é null (propagate é M2): devolve null sem tocar em nada.
      */
     public static AutoCloseable applyAppContext(Object ctxOfTask) {
         try {
@@ -165,19 +207,28 @@ public final class Bridge {
 
     /**
      * Fecha o scope do app (se houver) e restaura exatamente o CURRENT anterior.
-     * Se prev == SKIP (enter foi bloqueado pela guarda), não faz nada.
+     * Chama {@code listener.exit(task)} só quando o enter correspondente não foi
+     * SKIP; {@code prev == SKIP} não faz nada (nem listener).
      */
-    public static void exit(Object prev, AutoCloseable scope) {
+    public static void exit(Object task, Object prev, AutoCloseable scope) {
         try {
+            if (prev == SKIP) {
+                return;
+            }
+            TaskListener listener = taskListener;
+            if (listener != null) {
+                try {
+                    listener.exit(task);
+                } catch (Throwable ignored) {
+                    // nunca propaga
+                }
+            }
             if (scope != null) {
                 try {
                     scope.close();
                 } catch (Throwable ignored) {
                     // nunca propaga
                 }
-            }
-            if (prev == SKIP) {
-                return;
             }
             if (prev == null) {
                 CURRENT.remove();
@@ -186,6 +237,55 @@ public final class Bridge {
             }
         } catch (Throwable ignored) {
             // nunca propaga
+        }
+    }
+
+    // ---- modo MAP (doc 08 A): funções do mapa, sempre sob a guarda ----
+
+    /** Publica currentForFork() para a tarefa se ela ainda não tem contexto. */
+    public static void mapOnFork(Object task) {
+        try {
+            TaskContextMap map = contextMap;
+            if (map == null || task == null) {
+                return;
+            }
+            if (map.get(task) != null) {
+                return;
+            }
+            Object ctx = currentForFork();
+            if (ctx != null) {
+                map.putIfAbsent(task, ctx);
+            }
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
+    }
+
+    public static Object mapGet(Object task) {
+        try {
+            TaskContextMap map = contextMap;
+            return (map == null) ? null : map.get(task);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static Object mapRemove(Object task) {
+        try {
+            TaskContextMap map = contextMap;
+            return (map == null) ? null : map.remove(task);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Modo efetivo do mapa para o CpDAgentInfo: MAP ou MAP-DEGRADED. */
+    public static boolean mapDegraded() {
+        try {
+            TaskContextMap map = contextMap;
+            return map != null && map.isDegraded();
+        } catch (Throwable t) {
+            return false;
         }
     }
 

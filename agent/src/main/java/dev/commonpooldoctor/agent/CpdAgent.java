@@ -101,8 +101,10 @@ public final class CpdAgent {
         }
 
         // 7. Bridge.init(...) via MethodHandles (provedores resolvidos fora do hook).
+        //    O mapa MAP e criado aqui (bootstrap, via handles) para o modo degradado.
         Supplier<Object> capture = BoundaryCapture.create(cfg);
         initBridge(capture, null);
+        initTaskMap(cfg);
 
         // 8. Banner: uma linha com modo, versão e JDK.
         banner(mode, source);
@@ -148,6 +150,32 @@ public final class CpdAgent {
                 "init",
                 MethodType.methodType(void.class, Supplier.class, Function.class));
         init.invoke(capture, attacher);
+    }
+
+    /** Cria o TaskContextMap no bootstrap (modo MAP) e registra no Bridge. */
+    private static void initTaskMap(Config cfg) {
+        try {
+            Class<?> bridge = Class.forName(BRIDGE, false, null);
+            Class<?> mapClass = Class.forName(
+                    "dev.commonpooldoctor.bootstrap.TaskContextMap", false, null);
+            Class<?> listenerClass = Class.forName(
+                    "dev.commonpooldoctor.bootstrap.TaskListener", false, null);
+            Object map = MethodHandles.publicLookup()
+                    .findConstructor(mapClass, MethodType.methodType(void.class, long.class))
+                    .invoke(cfg.mapMaxEntries());
+            MethodHandles.publicLookup()
+                    .findStatic(bridge, "initTaskTracking",
+                            MethodType.methodType(void.class, listenerClass, mapClass))
+                    .invoke(null, map);
+        } catch (Throwable t) {
+            try {
+                System.err.println("[commonpool-doctor] MAP context map unavailable; "
+                        + "degraded attribution: " + t);
+                System.err.flush();
+            } catch (Throwable ignored) {
+                // nada a fazer
+            }
+        }
     }
 
     private static void banner(String mode, String source) {
