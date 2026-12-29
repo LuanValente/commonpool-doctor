@@ -181,7 +181,24 @@ final class Config {
     }
 
     long starvationIntervalMs() {
-        return parseDurationMillis(get("starvation.interval", "250ms"), 250L);
+        long v = parseDurationMillis(get("starvation.interval", "250ms"), 250L);
+        return v >= 10L ? v : 250L;
+    }
+
+    /** Duração mínima do episódio para virar evento (default: 2 x intervalo). */
+    long starvationMinDurationMs() {
+        String v = get("starvation.minDuration", null);
+        if (v == null || v.isBlank()) {
+            return 2L * starvationIntervalMs();
+        }
+        long parsed = parseDurationMillis(v, 2L * starvationIntervalMs());
+        return parsed > 0 ? parsed : 2L * starvationIntervalMs();
+    }
+
+    /** Reemissão parcial de episódio longo (default 30s). */
+    long starvationMaxEventIntervalMs() {
+        long v = parseDurationMillis(get("starvation.maxEventInterval", "30s"), 30_000L);
+        return v > 0 ? v : 30_000L;
     }
 
     // ---- OTel (reconhecido, não usado no M1) ----

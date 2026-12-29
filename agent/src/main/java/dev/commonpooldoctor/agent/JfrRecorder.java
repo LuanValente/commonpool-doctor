@@ -61,6 +61,7 @@ final class JfrRecorder {
                 }
             }
             recording.enable(CpDTaskExec.class);
+            recording.enable(CpDStarvation.class);
             recording.enable(CpDAgentInfo.class);
             recording.start();
             JfrRecorder recorder = new JfrRecorder(cfg, recording);

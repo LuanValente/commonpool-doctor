@@ -28,6 +28,7 @@ public final class CpdAgent {
     private static final String FALLBACK_VERSION = "dev";
     private static final List<JarFile> KEEP_OPEN = new ArrayList<>();
     private static volatile JfrRecorder recorder;
+    private static volatile StarvationSampler sampler;
 
     private CpdAgent() {
     }
@@ -114,6 +115,21 @@ public final class CpdAgent {
         installShutdownInfo(rec, cfg, mode);
         TaskListenerImpl listener = new TaskListenerImpl(cfg);
         initTaskListener(listener);
+        StarvationSampler s = null;
+        boolean starvationOn = false;
+        if (cfg.starvationEnabled()) {
+            try {
+                if (ForkJoinPool.commonPool().getParallelism() > 1) {
+                    s = new StarvationSampler(cfg);
+                    s.start();
+                    starvationOn = s.isRunning();
+                }
+            } catch (Throwable ignored) {
+                starvationOn = false;
+            }
+        }
+        sampler = s;
+        installSamplerShutdown(s);
         emitAgentInfo(rec, cfg, mode, version());
 
         // 9. Banner: uma linha com modo, versão e JDK.
@@ -245,7 +261,7 @@ public final class CpdAgent {
                 info.parallelism = 0;
                 info.poolSize = 0;
             }
-            info.starvation = false; // sampler é M2
+            info.starvation = (sampler != null && sampler.isRunning());
             info.jfrFile = cfg.jfrFile();
             info.jfrMaxSize = cfg.jfrMaxSizeRaw();
             info.jfrMaxAge = cfg.jfrMaxAgeRaw();
@@ -282,6 +298,23 @@ public final class CpdAgent {
             Runtime.getRuntime().addShutdownHook(hook);
         } catch (Throwable ignored) {
             // JVM encerrando: sem segundo info
+        }
+    }
+
+    /** Shutdown: para o sampler (emite episódio aberto, se houver) antes do stop da gravação. */
+    private static void installSamplerShutdown(Object samplerObj) {
+        try {
+            StarvationSampler s = (StarvationSampler) samplerObj;
+            if (s == null) return;
+            Thread hook = new Thread(() -> {
+                try { s.stop(); } catch (Throwable ignored) {}
+                // dá tempo de o sampler emitir o episódio final antes de a gravação fechar
+                try { Thread.sleep(50L); } catch (Throwable ignored) {}
+            }, "commonpool-doctor-sampler-stop");
+            hook.setDaemon(true);
+            Runtime.getRuntime().addShutdownHook(hook);
+        } catch (Throwable ignored) {
+            // nunca propaga
         }
     }
 
