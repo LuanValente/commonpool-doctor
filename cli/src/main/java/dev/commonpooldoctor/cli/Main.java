@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * CLI do commonpool-doctor (M1: somente report texto e version).
+ * CLI do commonpool-doctor (M2: report texto/JSON, gate, merge, version).
  * Sem subcomando = report. Exit codes (doc 07 2.4): 0 ok, 2 uso/arquivo,
  * 3 nao e JFR, 4 JFR sem eventos CpD*. Mensagens de erro: 1 linha, sem stack.
  */
@@ -30,7 +30,8 @@ public final class Main {
             switch (command) {
                 case "version" -> { out.append("commonpool-doctor ").append(VERSION).append("\n"); return 0; }
                 case "report" -> { return runReport(rest, out, err); }
-                case "gate", "merge" -> { err.append("comando nao implementado no M1: " + command + "\n"); return 2; }
+                case "gate" -> { return runGate(rest, out, err); }
+                case "merge" -> { return runMerge(rest, out, err); }
                 default -> { err.append("uso invalido: comando desconhecido " + command + "\n"); return 2; }
             }
         } catch (IOException e) {
@@ -62,7 +63,8 @@ public final class Main {
                 case "-o", "--output" -> opts.output = valueArg(args, ++i, arg, err);
                 case "--format" -> {
                     String v = valueArg(args, ++i, arg, err);
-                    if (!"text".equals(v)) return fail(err, "--format nao suportado no M1 (JSON no M2)", 2);
+                    if (!"text".equals(v) && !"json".equals(v)) return fail(err, "--format deve ser text ou json", 2);
+                    opts.format = v;
                 }
                 default -> {
                     if (arg.startsWith("-")) return fail(err, "uso invalido: opcao desconhecida " + arg, 2);
@@ -77,6 +79,99 @@ public final class Main {
         if (result.exitCode == 3) return fail(err, "arquivo nao e um JFR valido (ou sem eventos JFR): " + files.get(0), 3);
         if (opts.output != null) Files.writeString(Path.of(opts.output), result.text, StandardCharsets.UTF_8);
         else out.append(result.text);
+        return 0;
+    }
+
+    private static int runGate(List<String> args, Appendable out, Appendable err) throws IOException {
+        Report.Options opts = new Report.Options();
+        opts.format = "text";
+        List<Path> files = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            switch (arg) {
+                case "--fail-over" -> opts.failOverRules.add(valueArg(args, ++i, arg, err));
+                case "--endpoint" -> opts.endpointFilter = valueArg(args, ++i, arg, err);
+                case "--min-blocked-ms" -> opts.minBlockedMs = longArg(args, ++i, arg, err);
+                case "--block-threshold" -> { opts.blockThresholdMs = longArg(args, ++i, arg, err); opts.blockThresholdSet = true; }
+                case "--pool-scope" -> {
+                    String v = valueArg(args, ++i, arg, err);
+                    if (!"common".equals(v) && !"all".equals(v)) return fail(err, "--pool-scope deve ser common ou all", 2);
+                    opts.poolScope = v;
+                }
+                case "--requests" -> opts.requests = true;
+                case "-o", "--output" -> opts.output = valueArg(args, ++i, arg, err);
+                case "--format" -> {
+                    String v = valueArg(args, ++i, arg, err);
+                    if (!"json".equals(v)) return fail(err, "gate aceita apenas --format json ou nenhum", 2);
+                    opts.format = v;
+                }
+                default -> {
+                    if (arg.startsWith("-")) return fail(err, "uso invalido: opcao desconhecida " + arg, 2);
+                    files.add(Path.of(arg));
+                }
+            }
+        }
+        if (files.isEmpty()) return fail(err, "uso invalido: informe ao menos um arquivo .jfr", 2);
+        for (Path f : files) if (!Files.isRegularFile(f)) return fail(err, "arquivo nao encontrado: " + f, 2);
+        List<Report.GateRule> rules;
+        try { rules = Report.parseGateRules(opts.failOverRules); }
+        catch (IllegalArgumentException e) { return fail(err, e.getMessage(), 2); }
+        Report.Result result = Report.analyze(files, opts);
+        if (result.exitCode == 4) return fail(err, "nenhum evento CpD* encontrado (agente nao estava ativo)", 4);
+        if (result.exitCode == 3) return fail(err, "arquivo nao e um JFR valido (ou sem eventos JFR): " + files.get(0), 3);
+        String text;
+        int code = 0;
+        if (!rules.isEmpty()) {
+            boolean failed = false;
+            for (Report.GateRule rule : rules) {
+                long value;
+                try { value = Report.gateMetric(result.analysis, rule.metric); }
+                catch (IllegalArgumentException e) { return fail(err, e.getMessage(), 2); }
+                boolean fail = value > rule.limit;
+                if (fail) failed = true;
+                String line = (fail ? "FAIL" : "PASS") + "  " + rule.metric + ": " + value + " (limite " + rule.limit + ")\n";
+                if (opts.output != null) { /* appended below */ }
+                if (opts.output == null) out.append(line);
+                else textAppend(opts, line);
+            }
+            String tail = failed ? "gate: FAIL\n" : "gate: PASS\n";
+            if (opts.output == null) out.append(tail); else textAppend(opts, tail);
+            code = failed ? 1 : 0;
+            text = opts.output != null ? takeText(opts) : "";
+        } else if ("json".equals(opts.format)) {
+            text = result.text;
+            code = 0;
+        } else {
+            text = result.text;
+            code = 0;
+        }
+        if (opts.output != null) Files.writeString(Path.of(opts.output), text, StandardCharsets.UTF_8);
+        else if (rules.isEmpty()) out.append(text);
+        return code;
+    }
+
+    private static void textAppend(Report.Options opts, String line) { opts.outputText.append(line); }
+    private static String takeText(Report.Options opts) { return opts.outputText.toString(); }
+
+    private static int runMerge(List<String> args, Appendable out, Appendable err) throws IOException {
+        List<Path> files = new ArrayList<>();
+        String output = null;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if ("-o".equals(arg) || "--output".equals(arg)) {
+                output = valueArg(args, ++i, arg, err);
+            } else if (arg.startsWith("-")) {
+                return fail(err, "uso invalido: opcao desconhecida " + arg, 2);
+            } else {
+                files.add(Path.of(arg));
+            }
+        }
+        if (files.size() < 2) return fail(err, "uso invalido: merge exige ao menos dois arquivos .jfr", 2);
+        if (output == null) return fail(err, "uso invalido: merge exige -o <saida.jfr>", 2);
+        for (Path f : files) if (!Files.isRegularFile(f)) return fail(err, "arquivo nao encontrado: " + f, 2);
+        try (java.io.OutputStream os = Files.newOutputStream(Path.of(output))) {
+            for (Path f : files) os.write(Files.readAllBytes(f));
+        }
         return 0;
     }
 

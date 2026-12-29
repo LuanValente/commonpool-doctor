@@ -40,16 +40,60 @@ final class Report {
         String endpointFilter;
         String output;
         boolean invalid;
+        String format = "text";
+        StringBuilder outputText = new StringBuilder();
+        java.util.List<String> failOverRules = new java.util.ArrayList<>();
     }
 
     static final class Result {
         final String text;
         final int exitCode;
+        final Analysis analysis;
 
         Result(String text, int exitCode) {
             this.text = text;
             this.exitCode = exitCode;
+            this.analysis = null;
         }
+
+        Result(String text, int exitCode, Analysis analysis) {
+            this.text = text;
+            this.exitCode = exitCode;
+            this.analysis = analysis;
+        }
+    }
+
+    /** Dados estruturados da análise (texto, JSON e gate consomem o mesmo objeto). */
+    static final class Analysis {
+        List<Path> files;
+        Options opts;
+        AgentInfo info;
+        List<Task> tasks;
+        Map<String, EndpointAgg> endpoints;
+        Map<String, RequestAgg> requests;
+        List<Block> unattributed;
+        Map<String, Long> unattributedReasons;
+        Map<String, Long> discarded;
+        long attributedEvents;
+        long attributedNanos;
+        long unattributedNanos;
+        long thresholdMs;
+        long minMs;
+        String poolScope;
+        List<StarvationEpisode> episodes;
+    }
+
+    static final class StarvationEpisode {
+        long startMs;
+        long durationMs;
+        int kind;
+        int peakQueued;
+        int parallelism;
+        int poolSize;
+        int activeAtPeak;
+        int runningAtPeak;
+        long stealDelta;
+        boolean partial;
     }
 
     private static final Set<String> BLOCK_EVENTS = Set.of(
@@ -58,6 +102,7 @@ final class Report {
 
     private static final String TASK_EVENT = "dev.commonpooldoctor.CpDTaskExec";
     private static final String INFO_EVENT = "dev.commonpooldoctor.CpDAgentInfo";
+    private static final String STARVATION_EVENT = "dev.commonpooldoctor.CpDStarvation";
 
     private static final class Task {
         long threadId;
@@ -156,6 +201,7 @@ final class Report {
     static Result analyze(List<Path> files, Options opts) throws IOException {
         List<Task> tasks = new ArrayList<>();
         List<Block> blocks = new ArrayList<>();
+        List<StarvationEpisode> rawEpisodes = new ArrayList<>();
         AgentInfo info = null;
         boolean anyEvent = false;
         boolean anyCpd = false;
@@ -182,6 +228,9 @@ final class Report {
                             if (next.mode != null) info.mode = next.mode;
                             if (next.jdk != null) info.jdk = next.jdk;
                         }
+                    } else if (STARVATION_EVENT.equals(name)) {
+                        anyCpd = true;
+                        rawEpisodes.add(readStarvation(event));
                     } else if (name.startsWith("dev.commonpooldoctor.CpD")) {
                         anyCpd = true;
                     } else if (BLOCK_EVENTS.contains(name)) {
@@ -314,9 +363,22 @@ final class Report {
             }
         }
 
-        String text = render(files, opts, info, tasks, endpoints, requests, unattributed,
-                unattributedReasons, discarded, attributedEvents, attributedNanos, thresholdMs, minMs, poolScope);
-        return new Result(text, 0);
+        long unattributedNanosTotal = 0L;
+        for (Block b : unattributed) { unattributedNanosTotal += b.durationNanos; }
+        List<StarvationEpisode> episodes = mergeEpisodes(rawEpisodes);
+        Analysis analysis = new Analysis();
+        analysis.files = files; analysis.opts = opts; analysis.info = info; analysis.tasks = tasks;
+        analysis.endpoints = endpoints; analysis.requests = requests;
+        analysis.unattributed = unattributed; analysis.unattributedReasons = unattributedReasons;
+        analysis.discarded = discarded; analysis.attributedEvents = attributedEvents;
+        analysis.attributedNanos = attributedNanos; analysis.unattributedNanos = unattributedNanosTotal;
+        analysis.thresholdMs = thresholdMs; analysis.minMs = minMs; analysis.poolScope = poolScope;
+        analysis.episodes = episodes;
+        String text = "json".equals(opts.format)
+                ? renderJson(analysis)
+                : render(files, opts, info, tasks, endpoints, requests, unattributed,
+                        unattributedReasons, discarded, attributedEvents, attributedNanos, thresholdMs, minMs, poolScope, episodes);
+        return new Result(text, 0, analysis);
     }
 
     private static boolean better(Task candidate, Task current) {
@@ -517,7 +579,7 @@ final class Report {
             Map<String, EndpointAgg> endpoints, Map<String, RequestAgg> requests,
             List<Block> unattributed, Map<String, Long> unattributedReasons,
             Map<String, Long> discarded, long attributedEvents, long attributedNanos,
-            long thresholdMs, long minMs, String poolScope) {
+            long thresholdMs, long minMs, String poolScope, List<StarvationEpisode> episodes) {
         StringBuilder sb = new StringBuilder();
         // 1. Cabecalho
         sb.append("commonpool-doctor report\n");
@@ -573,7 +635,8 @@ final class Report {
         sb.append("Bloqueio por request (p95 / p99) ...... ").append(percentile(perRequestMs, 95)).append(" ms / ")
                 .append(percentile(perRequestMs, 99)).append(" ms\n");
         sb.append("Requests afetados ..................... ").append(requests.size()).append("\n");
-        sb.append("Episodios de starvation ............... 0\n");
+        sb.append("Episodios de starvation ............... ").append(episodes.size())
+                .append(" (BLOCKED_ALL ").append(countKind(episodes, 0)).append(", SATURATED ").append(countKind(episodes, 1)).append(")\n");
         sb.append("Nao atribuido ......................... ").append(unattributed.size()).append(" eventos / ")
                 .append(unattributedNanos / 1_000_000L).append(" ms\n");
         if (info != null) {
@@ -628,9 +691,23 @@ final class Report {
             }
         }
 
-        // 5. Starvation (placeholder M1)
+        // 5. Starvation (episodios do sampler, WP2)
         sb.append("\nSTARVATION\n");
-        sb.append("nenhum episodio registrado (sampler a partir do M2)\n");
+        if (episodes.isEmpty()) {
+            sb.append(info != null && !info.starvation
+                    ? "sampler desligado (starvation.enabled=false)\n"
+                    : "nenhum episodio registrado\n");
+        } else {
+            for (StarvationEpisode ep : episodes) {
+                sb.append(formatEpochMs(ep.startMs)).append(" ").append(kindName(ep.kind))
+                        .append(" duracao=").append(ep.durationMs).append("ms")
+                        .append(" peakQueued=").append(ep.peakQueued)
+                        .append(" parallelism=").append(ep.parallelism)
+                        .append(" poolSize=").append(ep.poolSize);
+                if (ep.partial) sb.append(" partial");
+                sb.append("\n");
+            }
+        }
 
         // 6. Requests afetados
         sb.append("\nREQUESTS AFETADOS\n");
@@ -700,6 +777,302 @@ final class Report {
             sb.append("atribuidos: ").append(attributedEvents).append("\n");
         }
         return sb.toString();
+    }
+
+
+    private static StarvationEpisode readStarvation(RecordedEvent event) {
+        StarvationEpisode ep = new StarvationEpisode();
+        ep.startMs = safeLong(event, "startEpochMillis");
+        ep.durationMs = safeLong(event, "durationMillis");
+        ep.kind = safeInt(event, "kind");
+        ep.peakQueued = safeInt(event, "peakQueued");
+        ep.parallelism = safeInt(event, "parallelism");
+        ep.poolSize = safeInt(event, "poolSize");
+        ep.activeAtPeak = safeInt(event, "activeAtPeak");
+        ep.runningAtPeak = safeInt(event, "runningAtPeak");
+        ep.stealDelta = safeLong(event, "stealDelta");
+        ep.partial = safeBoolean(event, "partial");
+        return ep;
+    }
+
+    /** Episódios parciais do mesmo início (maxEventInterval) viram um só: vale o mais longo. */
+    static List<StarvationEpisode> mergeEpisodes(List<StarvationEpisode> raw) {
+        List<StarvationEpisode> sorted = new ArrayList<>(raw);
+        sorted.sort(Comparator.comparingLong((StarvationEpisode e) -> e.startMs)
+                .thenComparingLong(e -> e.durationMs));
+        List<StarvationEpisode> out = new ArrayList<>();
+        for (StarvationEpisode e : sorted) {
+            if (!out.isEmpty()) {
+                StarvationEpisode last = out.get(out.size() - 1);
+                long lastEnd = last.startMs + last.durationMs;
+                if (e.startMs <= lastEnd && e.kind == last.kind) {
+                    if (e.startMs + e.durationMs > lastEnd) {
+                        last.durationMs = e.startMs + e.durationMs - last.startMs;
+                    }
+                    last.peakQueued = Math.max(last.peakQueued, e.peakQueued);
+                    last.activeAtPeak = Math.max(last.activeAtPeak, e.activeAtPeak);
+                    last.runningAtPeak = Math.max(last.runningAtPeak, e.runningAtPeak);
+                    last.partial = e.partial;
+                    continue;
+                }
+            }
+            out.add(e);
+        }
+        return out;
+    }
+
+    private static long countKind(List<StarvationEpisode> episodes, int kind) {
+        long n = 0;
+        for (StarvationEpisode e : episodes) {
+            if (e.kind == kind) n++;
+        }
+        return n;
+    }
+
+    private static String kindName(int kind) {
+        return kind == 1 ? "SATURATED" : "BLOCKED_ALL";
+    }
+
+    // ---- JSON schema v1 (doc 07 §2.3) ----
+
+    static String renderJson(Analysis a) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\n");
+        sb.append("  \"schemaVersion\": \"1\",\n");
+        sb.append("  \"tool\": {\"name\": \"commonpool-doctor\", \"version\": \"").append(Main.VERSION).append("\"},\n");
+        sb.append("  \"generatedAt\": \"").append(DateTimeFormatter.ISO_INSTANT.format(Instant.now())).append("\",\n");
+        sb.append("  \"files\": [");
+        for (int i = 0; i < a.files.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append("\"").append(jsonEscape(a.files.get(i).getFileName().toString())).append("\"");
+        }
+        sb.append("],\n");
+        // agent
+        sb.append("  \"agent\": ");
+        if (a.info == null) {
+            sb.append("null,\n");
+        } else {
+            sb.append("{\"mode\": ").append(jsonString(a.info.mode))
+                    .append(", \"jdk\": ").append(jsonString(a.info.jdk))
+                    .append(", \"propagate\": ").append(jsonString(a.info.propagate))
+                    .append(", \"blockThresholdMs\": ").append(a.info.blockThresholdMs)
+                    .append(", \"poolScope\": ").append(jsonString(a.info.poolScope))
+                    .append("},\n");
+        }
+        // window
+        long wStart = Long.MAX_VALUE, wEnd = Long.MIN_VALUE;
+        for (Task t : a.tasks) {
+            wStart = Math.min(wStart, t.startMs);
+            wEnd = Math.max(wEnd, t.endMs);
+        }
+        sb.append("  \"window\": ");
+        if (wStart == Long.MAX_VALUE) {
+            sb.append("{\"start\": null, \"end\": null},\n");
+        } else {
+            sb.append("{\"start\": \"").append(Instant.ofEpochMilli(wStart)).append("\", \"end\": \"")
+                    .append(Instant.ofEpochMilli(wEnd)).append("\"},\n");
+        }
+        // summary
+        List<Long> perRequestMs = new ArrayList<>();
+        long maxPerRequest = 0L;
+        for (RequestAgg r : a.requests.values()) {
+            long ms = r.blockedNanos / 1_000_000L;
+            perRequestMs.add(ms);
+            maxPerRequest = Math.max(maxPerRequest, ms);
+        }
+        sb.append("  \"summary\": {\"endpointsWithBlocking\": ").append(a.endpoints.size())
+                .append(", \"blockEvents\": ").append(a.attributedEvents)
+                .append(", \"blockedMs\": ").append(a.attributedNanos / 1_000_000L)
+                .append(", \"blockedMsPerRequestP95\": ").append(percentile(perRequestMs, 95))
+                .append(", \"blockedMsPerRequestP99\": ").append(percentile(perRequestMs, 99))
+                .append(", \"requestsAffected\": ").append(a.requests.size())
+                .append(", \"starvationEpisodes\": ").append(a.episodes.size())
+                .append(", \"unattributedEvents\": ").append(a.unattributed.size())
+                .append(", \"unattributedMs\": ").append(a.unattributedNanos / 1_000_000L)
+                .append(", \"parallelism\": ").append(a.info != null ? a.info.parallelism : 0)
+                .append(", \"poolSize\": ").append(a.info != null ? a.info.poolSize : 0)
+                .append("},\n");
+        // endpoints
+        List<EndpointAgg> eps = new ArrayList<>(a.endpoints.values());
+        eps.sort(Comparator.comparingLong((EndpointAgg x) -> x.blockedNanos).reversed().thenComparing(x -> x.endpoint));
+        sb.append("  \"endpoints\": [\n");
+        for (int i = 0; i < eps.size(); i++) {
+            EndpointAgg e = eps.get(i);
+            long maxReq = 0L;
+            for (long v : e.perRequestNanos.values()) maxReq = Math.max(maxReq, v / 1_000_000L);
+            sb.append("    {\"endpoint\": ").append(jsonString(e.endpoint))
+                    .append(", \"events\": ").append(e.events)
+                    .append(", \"blockedMs\": ").append(e.blockedNanos / 1_000_000L)
+                    .append(", \"p95EventMs\": ").append(percentile(e.eventMs, 95))
+                    .append(", \"maxRequestMs\": ").append(maxReq)
+                    .append(", \"requestsAffected\": ").append(e.perRequestNanos.size())
+                    .append(", \"stacks\": [");
+            List<StackAgg> stacks = new ArrayList<>(e.stacks.values());
+            stacks.sort(Comparator.comparingLong((StackAgg s) -> s.blockedNanos).reversed().thenComparing(s -> s.signature));
+            int limit = Math.max(0, a.opts.top);
+            for (int j = 0; j < Math.min(limit, stacks.size()); j++) {
+                StackAgg s = stacks.get(j);
+                if (j > 0) sb.append(", ");
+                int frames = Math.min(s.frames.size(), Math.max(0, a.opts.maxStackFrames));
+                sb.append("{\"signature\": ").append(jsonString(s.signature))
+                        .append(", \"count\": ").append(s.count)
+                        .append(", \"totalMs\": ").append(s.blockedNanos / 1_000_000L)
+                        .append(", \"frames\": [");
+                for (int k = 0; k < frames; k++) {
+                    if (k > 0) sb.append(", ");
+                    sb.append(jsonString(s.frames.get(k)));
+                }
+                sb.append("], \"framesOmitted\": ").append(s.frames.size() - frames).append("}");
+            }
+            sb.append("] }");
+            if (i + 1 < eps.size()) sb.append(",");
+            sb.append("\n");
+        }
+        sb.append("  ],\n");
+        // episodes
+        sb.append("  \"episodes\": [");
+        for (int i = 0; i < a.episodes.size(); i++) {
+            StarvationEpisode e = a.episodes.get(i);
+            if (i > 0) sb.append(", ");
+            sb.append("{\"start\": \"").append(Instant.ofEpochMilli(e.startMs)).append("\"")
+                    .append(", \"durationMs\": ").append(e.durationMs)
+                    .append(", \"kind\": \"").append(kindName(e.kind)).append("\"")
+                    .append(", \"peakQueued\": ").append(e.peakQueued)
+                    .append(", \"parallelism\": ").append(e.parallelism)
+                    .append(", \"poolSize\": ").append(e.poolSize)
+                    .append(", \"activeAtPeak\": ").append(e.activeAtPeak)
+                    .append(", \"runningAtPeak\": ").append(e.runningAtPeak)
+                    .append(", \"stealDelta\": ").append(e.stealDelta)
+                    .append(", \"partial\": ").append(e.partial)
+                    .append("}");
+        }
+        sb.append("],\n");
+        // unattributed
+        sb.append("  \"unattributed\": {\"events\": ").append(a.unattributed.size())
+                .append(", \"ms\": ").append(a.unattributedNanos / 1_000_000L)
+                .append(", \"reasons\": {");
+        boolean first = true;
+        for (Map.Entry<String, Long> en : a.unattributedReasons.entrySet()) {
+            if (!first) sb.append(", ");
+            first = false;
+            sb.append(jsonString(jsonReasonKey(en.getKey()))).append(": ").append(en.getValue());
+        }
+        sb.append("}, \"stacks\": []},\n");
+        // requests (always present in JSON; empty unless --requests)
+        sb.append("  \"requests\": [");
+        if (a.opts.requests) {
+            List<RequestAgg> reqs = new ArrayList<>(a.requests.values());
+            reqs.sort(Comparator.comparingLong((RequestAgg r) -> r.blockedNanos).reversed().thenComparing(r -> r.requestId));
+            for (int i = 0; i < reqs.size(); i++) {
+                RequestAgg r = reqs.get(i);
+                if (i > 0) sb.append(", ");
+                sb.append("{\"requestId\": ").append(jsonString(r.requestId))
+                        .append(", \"traceId\": ").append(jsonString(r.traceId))
+                        .append(", \"endpoint\": ").append(jsonString(r.endpoint))
+                        .append(", \"blockedMs\": ").append(r.blockedNanos / 1_000_000L)
+                        .append(", \"events\": ").append(r.events).append("}");
+            }
+        }
+        sb.append("]\n");
+        sb.append("}\n");
+        return sb.toString();
+    }
+
+    private static String jsonReasonKey(String textKey) {
+        return switch (textKey) {
+            case "outside-task" -> "outsideTask";
+            case "no-snapshot" -> "noSnapshot";
+            default -> textKey;
+        };
+    }
+
+    static String jsonString(String value) {
+        return value == null ? "null" : "\"" + jsonEscape(value) + "\"";
+    }
+
+    static String jsonEscape(String value) {
+        StringBuilder sb = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            switch (ch) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                default -> {
+                    if (ch < 0x20) sb.append(String.format("\\u%04x", (int) ch));
+                    else sb.append(ch);
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    // ---- gate (doc 07 §2.4) ----
+
+    static final class GateRule {
+        final String metric;
+        final long limit;
+        GateRule(String metric, long limit) { this.metric = metric; this.limit = limit; }
+    }
+
+    static List<GateRule> parseGateRules(List<String> raw) {
+        List<GateRule> rules = new ArrayList<>();
+        for (String text : raw) {
+            int gt = text.indexOf('>');
+            int eq = text.indexOf('=');
+            int cut = (gt >= 0 && (eq < 0 || gt < eq)) ? gt : eq;
+            if (cut <= 0 || cut == text.length() - 1) {
+                throw new IllegalArgumentException("regra invalida: " + text);
+            }
+            String metric = text.substring(0, cut).trim();
+            long limit;
+            try {
+                limit = Long.parseLong(text.substring(cut + 1).trim());
+            } catch (NumberFormatException nfe) {
+                throw new IllegalArgumentException("regra invalida: " + text);
+            }
+            rules.add(new GateRule(metric, limit));
+        }
+        return rules;
+    }
+
+    static String renderGate(Analysis a, List<GateRule> rules) {
+        StringBuilder sb = new StringBuilder();
+        boolean anyFail = false;
+        for (GateRule rule : rules) {
+            long value = gateMetric(a, rule.metric);
+            boolean fail = value > rule.limit;
+            if (fail) anyFail = true;
+            sb.append(fail ? "FAIL" : "PASS").append("  ").append(rule.metric)
+                    .append(": ").append(value).append(" (limite ").append(rule.limit).append(")").append("\n");
+        }
+        sb.append(anyFail ? "gate: FAIL\n" : "gate: PASS\n");
+        return sb.toString();
+    }
+
+    static long gateMetric(Analysis a, String metric) {
+        return switch (metric) {
+            case "blockedMsPerRequestP95" -> {
+                List<Long> values = new ArrayList<>();
+                for (RequestAgg r : a.requests.values()) values.add(r.blockedNanos / 1_000_000L);
+                yield percentile(values, 95);
+            }
+            case "maxBlockedMsPerRequest" -> {
+                long max = 0L;
+                for (RequestAgg r : a.requests.values()) max = Math.max(max, r.blockedNanos / 1_000_000L);
+                yield max;
+            }
+            case "blockedMs" -> a.attributedNanos / 1_000_000L;
+            case "blockedEvents" -> a.attributedEvents;
+            case "requestsAffected" -> a.requests.size();
+            case "starvationEpisodes" -> a.episodes.size();
+            case "unattributedMs" -> a.unattributedNanos / 1_000_000L;
+            default -> throw new IllegalArgumentException("metrica desconhecida: " + metric);
+        };
     }
 
     private static List<String> observations(AgentInfo info, long thresholdMs, String poolScope) {
