@@ -48,7 +48,48 @@ final class Config {
                 }
             }
         }
-        return new Config(merged);
+        Config config = new Config(merged);
+        config.warnInvalidEnums();
+        return config;
+    }
+
+    /** B3: valor invalido de enum nao degrada em silencio — 1 aviso no stderr. */
+    void warnInvalidEnums() {
+        try {
+            StringBuilder sb = new StringBuilder();
+            String mode = get("mode", null);
+            if (mode != null && !isOneOf(mode, "auto", "field", "map")) {
+                sb.append(" mode=").append(mode);
+            }
+            String prop = get("propagate", null);
+            if (prop != null && !isOneOf(prop, "off", "mdc", "otel", "all")) {
+                sb.append(" propagate=").append(prop);
+            }
+            String scope = get("pool.scope", null);
+            if (scope != null && !isOneOf(scope, "common", "all")) {
+                sb.append(" pool.scope=").append(scope);
+            }
+            String tem = get("task.eventMode", null);
+            if (tem != null && !isOneOf(tem, "sample", "all", "off")) {
+                sb.append(" task.eventMode=").append(tem);
+            }
+            if (sb.length() > 0) {
+                System.err.println("[commonpool-doctor] configuracao invalida ignorada (usando default):" + sb);
+                System.err.flush();
+            }
+        } catch (Throwable ignored) {
+            // aviso nunca quebra o load
+        }
+    }
+
+    private static boolean isOneOf(String raw, String... allowed) {
+        String v = raw.trim().toLowerCase(Locale.ROOT);
+        for (String a : allowed) {
+            if (a.equals(v)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     String get(String key, String def) {
@@ -122,6 +163,16 @@ final class Config {
 
     long jfrMaxAgeMillis() {
         return parseDurationMillis(jfrMaxAgeRaw(), 30L * 60 * 1000);
+    }
+
+    /** Periodo de dump parcial (default 1m; 0/off desliga). B2 do teste de campo. */
+    long jfrDumpPeriodMillis() {
+        String v = get("jfr.dumpPeriod", "1m");
+        if (v == null || v.isBlank() || "off".equalsIgnoreCase(v.trim()) || "0".equals(v.trim())) {
+            return 0L;
+        }
+        long parsed = parseDurationMillis(v, 60_000L);
+        return parsed > 0 ? parsed : 60_000L;
     }
 
     // ---- threshold / pool / tarefas ----

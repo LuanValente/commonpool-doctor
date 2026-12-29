@@ -127,7 +127,7 @@ final class StarvationSampler implements Runnable {
             int sampleKind;
             if (active >= 1 && runningNow == 0 && queued > 0) {
                 sampleKind = KIND_BLOCKED_ALL;
-            } else if (active >= parallelism && parallelism > 1 && queuedTask > 0) {
+            } else if (active >= parallelism && parallelism > 1 && queued > 0) {
                 sampleKind = KIND_SATURATED;
             } else {
                 sampleKind = -1;

@@ -52,6 +52,17 @@ final class JfrRecorder {
             long maxAgeMs = cfg.jfrMaxAgeMillis();
             recording.setMaxSize(maxSize > 0 ? maxSize : 256L * 1024 * 1024);
             recording.setMaxAge(Duration.ofMillis(maxAgeMs > 0 ? maxAgeMs : 30L * 60 * 1000));
+            // B2: dump periodico para o arquivo nunca ficar 0 bytes com o processo vivo
+            // (morte abrupta preserva o ultimo dump legivel). A API nao tem dump
+            // periodico: thread daemon chama dump(tmp) + rename atomico a cada periodo.
+            long dumpPeriodMs = cfg.jfrDumpPeriodMillis();
+            if (dumpPeriodMs > 0L) {
+                try {
+                    recording.setDumpOnExit(true);
+                } catch (Throwable ignored) {
+                    // segue como antes (dump no stop)
+                }
+            }
             String thresholdMs = String.valueOf(cfg.blockThresholdMs());
             for (String eventName : BLOCK_EVENTS) {
                 try {
@@ -66,6 +77,9 @@ final class JfrRecorder {
             recording.start();
             JfrRecorder recorder = new JfrRecorder(cfg, recording);
             recorder.started = true;
+            if (dumpPeriodMs > 0L) {
+                recorder.startDumpThread(dumpPeriodMs);
+            }
             Thread hook = new Thread(recorder::stop, "commonpool-doctor-jfr-shutdown");
             hook.setDaemon(true);
             try {
@@ -88,6 +102,55 @@ final class JfrRecorder {
         }
     }
 
+    private volatile Thread dumpThread;
+
+    /** Thread daemon de dump periódico (B2): dump(tmp) + rename atômico sobre o destino. */
+    void startDumpThread(long periodMs) {
+        try {
+            Thread t = new Thread(() -> dumpLoop(periodMs), "commonpool-doctor-dump");
+            t.setDaemon(true);
+            dumpThread = t;
+            t.start();
+        } catch (Throwable ignored) {
+            // sem dump periódico: segue como antes
+        }
+    }
+
+    private void dumpLoop(long periodMs) {
+        try {
+            while (!stopped.get()) {
+                try {
+                    Thread.sleep(Math.max(1L, periodMs));
+                } catch (InterruptedException e) {
+                    break;
+                }
+                if (stopped.get()) {
+                    break;
+                }
+                try {
+                    Path dest = Paths.get(cfg.jfrFile());
+                    Path tmp = dest.resolveSibling(dest.getFileName() + ".tmp");
+                    recording.dump(tmp);
+                    try {
+                        java.nio.file.Files.move(tmp, dest,
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    } catch (Throwable moveFailed) {
+                        try {
+                            java.nio.file.Files.move(tmp, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        } catch (Throwable ignored) {
+                            // destino ocupado (dump do stop em andamento): proxima volta tenta de novo
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // dump periódico nunca derruba o app
+                }
+            }
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
+    }
+
     /** Idempotente e thread-safe: stop + close uma única vez. */
     void stop() {
         try {
@@ -98,6 +161,14 @@ final class JfrRecorder {
                 recording.stop();
             } catch (Throwable ignored) {
                 // já parado
+            }
+            try {
+                Thread dt = dumpThread;
+                if (dt != null) {
+                    dt.interrupt();
+                }
+            } catch (Throwable ignored) {
+                // nunca propaga
             }
             try {
                 recording.close();
