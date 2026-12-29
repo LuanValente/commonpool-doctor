@@ -16,7 +16,12 @@
   <packaging>jar</packaging>
 
   <dependencies>
-    <!-- Só jdk.jfr + java.base; sem dependências externas (M0: esqueleto). -->
+    <!-- Só jdk.jfr + java.base em runtime; JUnit apenas em teste. -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>

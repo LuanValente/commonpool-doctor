@@ -162,6 +162,7 @@ final class Report {
         try {
             for (Path file : files) {
                 RecordingFile recording = new RecordingFile(file);
+                try (recording) {
                 while (recording.hasMoreEvents()) {
                     RecordedEvent event = recording.readEvent();
                     anyEvent = true;
@@ -171,14 +172,13 @@ final class Report {
                         tasks.add(readTask(event));
                     } else if (INFO_EVENT.equals(name)) {
                         anyCpd = true;
-                        if (info == null) {
-                            info = readInfo(event);
-                        }
+                        info = readInfo(event); // ultimo vence (shutdown traz pool quente)
                     } else if (name.startsWith("dev.commonpooldoctor.CpD")) {
                         anyCpd = true;
                     } else if (BLOCK_EVENTS.contains(name)) {
                         blocks.add(readBlock(event, name));
                     }
+                }
                 }
             }
         } catch (RuntimeException | IOException e) {
