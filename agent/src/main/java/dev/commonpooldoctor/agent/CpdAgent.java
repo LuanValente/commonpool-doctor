@@ -24,7 +24,7 @@ public final class CpdAgent {
     private static final String FORK_JOIN_TASK = "java.util.concurrent.ForkJoinTask";
     private static final String BRIDGE = "dev.commonpooldoctor.bootstrap.Bridge";
     private static final String BOOTSTRAP_RESOURCE = "/META-INF/cpd/bootstrap.jar";
-    private static final String FALLBACK_VERSION = "0.1.0-SNAPSHOT";
+    private static final String FALLBACK_VERSION = "dev";
     private static final List<JarFile> KEEP_OPEN = new ArrayList<>();
 
     private CpdAgent() {
