@@ -2,7 +2,7 @@
 
 Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
 
-**Status:** M0 concluído — spike de viabilidade (versão 0.1.0, tag `v0.1.0`). O M1 ainda não foi iniciado; veja o [roadmap](docs/10-roadmap.md).
+**Status:** M0 concluído — spike de viabilidade (versão 0.1.1, tag `v0.1.1`). O M1 ainda não foi iniciado; veja o [roadmap](docs/10-roadmap.md).
 
 ## O que o M0 valida
 
