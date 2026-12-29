@@ -55,7 +55,7 @@ final class JfrRecorder {
             String thresholdMs = String.valueOf(cfg.blockThresholdMs());
             for (String eventName : BLOCK_EVENTS) {
                 try {
-                    recording.enable(eventName).withThreshold(Duration.ofMillis(cfg.blockThresholdMs()));
+                    recording.enable(eventName).withThreshold(Duration.ofMillis(cfg.blockThresholdMs())).withStackTrace();
                 } catch (Throwable ignored) {
                     // evento ausente nesta JDK: o CLI reaplica o threshold no join
                 }
