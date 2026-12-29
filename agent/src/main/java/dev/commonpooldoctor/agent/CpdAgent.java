@@ -254,6 +254,17 @@ public final class CpdAgent {
             }
             info.version = agentVersion;
             info.mode = mode;
+            try {
+                Object map = existingMapViaBridge(Class.forName(BRIDGE, false, null));
+                if (map != null && "MAP".equals(mode)) {
+                    Object degraded = map.getClass().getMethod("isDegraded").invoke(map);
+                    if (Boolean.TRUE.equals(degraded)) {
+                        info.mode = "MAP-DEGRADED";
+                    }
+                }
+            } catch (Throwable ignored) {
+                // mantém o modo base
+            }
             info.jdk = System.getProperty("java.version", "unknown")
                     + " " + System.getProperty("java.vm.version", "");
             info.propagate = cfg.propagate();
