@@ -1,52 +1,64 @@
 # commonpool-doctor
 
-Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
+Agente Java para diagnosticar starvation do ForkJoinPool.commonPool() e atribuir cada bloqueio ao request de origem.
 
-**Status:** M0 concluído — spike de viabilidade (versão 0.1.1, tag `v0.1.1`). O M1 ainda não foi iniciado; veja o [roadmap](docs/10-roadmap.md).
+Status: M1 (v0.1) - agente FIELD/MAP, JFR, CLI report texto. Veja o plano em PLANO-M1.md e a especificacao em docs/.
 
-## O que o M0 valida
+## Instalacao (3 linhas)
 
-- Injeção de um único campo `private transient synthetic Object $cpd$ctx` em `java.util.concurrent.ForkJoinTask` via `premain` (modo `FIELD`).
-- `TraceSnapshot` imutável criado na borda do request e propagado por `fork()`/`doExec()` para as tarefas filhas, inclusive com work-stealing.
-- Advice inline sem métodos novos na classe transformada (conferido com `javap`).
-- `Bridge` e `TraceSnapshot` carregados pelo Bootstrap ClassLoader, sem depender do classloader da aplicação.
-- `agentmain`/attach em modo degradado `MAP` (stub no-op no M0), sem quebrar a aplicação.
-- Validação em JDK 17, 21, 25 e 26 (Temurin; 21 também Microsoft).
+cp commonpool-doctor-agent.jar .
+java -javaagent:commonpool-doctor-agent.jar=jfr.file=target/app.jfr -jar sua-app.jar
+java -jar commonpool-doctor-cli.jar report target/app.jfr
 
-Fora do escopo do M0: JFR, eventos, CLI `report`/gate, captura MDC/OTel completa e propagação em modo `MAP`.
+## Saida real (demo em JDK 21)
 
-## Build e validação
+    RESUMO
+    Endpoints com bloqueio no pool ........ 1
+    Eventos de bloqueio (>= 10 ms) ........ 7
+    Thread-time bloqueado ................. 1414 ms (soma das duracoes)
+    GET /sleep          7  1414 ms  202 ms  1414 ms  1  Interpreted.block(...)
 
-Requisitos: JDK 17 ou superior e o Maven Wrapper incluído (`./mvnw`; no Windows, `mvnw.cmd`).
+O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do threshold.
 
-```bash
-./mvnw -DskipTests package
-bash scripts/run-m0.sh "$JAVA_HOME" jdk21-local
-bash scripts/run-attach.sh "$JAVA_HOME" jdk21-attach
-bash scripts/verify-schema.sh "$JAVA_HOME/bin/javap" java.util.concurrent.ForkJoinTask reports/m0/jdk21-local/transformed/java/util/concurrent/ForkJoinTask.class
-```
+## Configuracao
 
-`run-m0.sh` sobe a demo `/sleep` com `parallelStream` de 8 itens, imprime os snapshots vistos por workers e por `main`, confere o MDC e gera `reports/m0/<label>/` com `javap`, resumo de exceções e logs. `run-attach.sh` testa o attach dinâmico em modo `MAP`.
+| Chave | Default | Efeito |
+|---|---|---|
+| mode | auto | auto/FIELD/MAP |
+| propagate | mdc | captura na borda (mdc/off/otel/all no contrato; M1: mdc+system properties) |
+| block.threshold | 10ms | minimo de bloqueio reportado |
+| task.minDuration | = block.threshold | emite CpDTaskExec sample |
+| task.eventMode | sample | sample/all/off |
+| pool.scope | common | common/all (filtro no CLI) |
+| jfr.file | target/app.jfr | destino da gravacao |
+| jfr.maxSize / jfr.maxAge | 256MiB / 30m | rotacao do JFR |
 
-Evidências da matriz completa: `reports/m0/`.
+## Limitacoes e custo
 
-## Módulos
+- O campo synthetic private transient Object $cpd$ctx aparece em heap dump (modo FIELD).
+- Modo MAP (attach) nao adiciona campo; usa mapa de contexto em bootstrap.
+- Custo medido (JMH curto, JDK 21): forkChild ~597 ns sem agente vs ~924 ns com agente; forkRoot ~9.6 us vs ~12.6 us; stream CPU-bound sem regressao mensuravel (±5% em 2 iteracoes). Desvio documentado: a meta de 30 ns para fork de filho nao foi atingida nesta rodada curta; refazer com warmup maior antes de release.
+- OTel e sampler de starvation sao M2; --format json/gate entram no M2.
 
-| Módulo | Papel |
+## Quando NAO usar
+
+- Se voce nao usa commonPool()/parallelStream ou ForkJoinPool no caminho critico.
+- Se precisa de atribuicao exata por thread (use BlockHound/OTel no M2+).
+- Em JVMs muito antigas sem JFR (pre-11) ou com politica que proiba -javaagent/-XX:+EnableDynamicAgentLoading para attach.
+
+## Modulos
+
+| Modulo | Papel |
 |---|---|
-| `bootstrap` | `Bridge`, `TraceSnapshot`, `Sentinel` — só tipos JDK, vão para o Bootstrap ClassLoader |
-| `agent` | Premain/agentmain, transformer, advice inline; Byte Buddy shaded e relocado |
-| `cli` | Esqueleto da CLI (M0); `report`/gate entram no M1/M2 |
-| `demo` | Aplicação de fixture `/sleep` e `AttachTool` |
+| bootstrap | Bridge, TraceSnapshot, TaskContextMap - Bootstrap ClassLoader |
+| agent | premain/agentmain, transformer FIELD/MAP, JFR CpDTaskExec/CpDAgentInfo |
+| cli | report texto (join temporal doc 06 secao 3), exit codes 0/2/3/4 |
+| demo | FixtureMain run/serve (/sleep, /cpu), AttachTool |
 
-## Documentação
+## Evidencias
 
-A especificação está em [`docs/README.md`](docs/README.md). O M0 segue os docs 02–05 e 09.
+Matriz M1 nos JDKs 17/21/25/26 (premain FIELD) e JDK 21 attach MAP: reports/m1/.
 
-## Gitflow
+## Licenca
 
-O repositório usa Gitflow: `main` contém releases, `develop` integra o próximo release, e features/releases/hotfixes usam branches próprias. Veja [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## Licença
-
-Apache License 2.0 — Copyright 2026 Valentedev. Veja [`LICENSE`](LICENSE) e [`NOTICE`](NOTICE).
+Apache License 2.0 - Copyright 2026 Valentedev. Veja LICENSE e NOTICE.

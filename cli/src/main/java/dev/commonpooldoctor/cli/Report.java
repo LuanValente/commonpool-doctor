@@ -172,7 +172,16 @@ final class Report {
                         tasks.add(readTask(event));
                     } else if (INFO_EVENT.equals(name)) {
                         anyCpd = true;
-                        info = readInfo(event); // ultimo vence (shutdown traz pool quente)
+                        AgentInfo next = readInfo(event);
+                        if (info == null) {
+                            info = next;
+                        } else {
+                            if (next.parallelism > info.parallelism) info.parallelism = next.parallelism;
+                            if (next.poolSize > info.poolSize) info.poolSize = next.poolSize;
+                            if (next.version != null) info.version = next.version;
+                            if (next.mode != null) info.mode = next.mode;
+                            if (next.jdk != null) info.jdk = next.jdk;
+                        }
                     } else if (name.startsWith("dev.commonpooldoctor.CpD")) {
                         anyCpd = true;
                     } else if (BLOCK_EVENTS.contains(name)) {
