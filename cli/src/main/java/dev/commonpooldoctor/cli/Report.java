@@ -291,8 +291,14 @@ final class Report {
             Task best = null;
             Task bestAnyPool = null;
             for (Task t : threadTasks) {
-                boolean covers = (block.startNanos != 0L && t.startNanos <= block.startNanos + 5_000_000L && t.endNanos >= block.endNanos - 5_000_000L)
-                        || (t.startMs <= block.startMs + 5 && t.endMs >= block.endMs - 5);
+                // B1: sob concorrencia o fim do bloqueio JFR ultrapassa o fim da tarefa
+                // em ate dezenas de ms (despertar escalonado). Aceita inicio dentro da
+                // tarefa (tolerancia 5 ms) com tolerancia de fim escalonada:
+                // max(5 ms, 25% da duracao do bloco). O desempate innermost continua valendo.
+                long blockDurNanos = Math.max(0L, block.endNanos - block.startNanos);
+                long endTolNanos = Math.max(5_000_000L, blockDurNanos / 4L);
+                boolean covers = (block.startNanos != 0L && t.startNanos <= block.startNanos + 5_000_000L && t.endNanos >= block.endNanos - endTolNanos)
+                        || (t.startMs <= block.startMs + 5 && t.endMs >= block.endMs - Math.max(5L, block.durationMs() / 4L));
                 if (covers) {
                     if (better(t, bestAnyPool)) {
                         bestAnyPool = t;
@@ -315,6 +321,7 @@ final class Report {
                 }
                 unattributed.add(block);
                 unattributedReasons.merge("outside-task", 1L, Long::sum);
+                discarded.merge("outside-task", 1L, Long::sum);
                 continue;
             }
             if (!best.hasSnapshot()) {
@@ -758,7 +765,7 @@ final class Report {
 
         // 8. Observacoes
         sb.append("\nOBSERVACOES\n");
-        List<String> observations = observations(info, thresholdMs, poolScope);
+        List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents);
         if (observations.isEmpty()) {
             sb.append("(nenhuma)\n");
         } else {
@@ -769,7 +776,7 @@ final class Report {
 
         if (opts.explain) {
             sb.append("\nEXPLAIN\n");
-            sb.append("regra: bloqueio atribuido a tarefa da mesma thread que cobre [inicio-1ms, fim+1ms]; vence a mais interna (maior inicio, menor duracao); poolScope=").append(poolScope)
+            sb.append("regra: bloqueio atribuido a tarefa da mesma thread cujo inicio cobre o inicio do bloqueio (tol. 5 ms; fim tol. max(5ms, 25% do bloqueio)); vence a mais interna (maior inicio, menor duracao); poolScope=").append(poolScope)
                     .append("; threshold efetivo=").append(minMs).append(" ms (block.threshold=").append(thresholdMs).append(")\n");
             for (Map.Entry<String, Long> e : discarded.entrySet()) {
                 sb.append("descartado ").append(e.getKey()).append(": ").append(e.getValue()).append("\n");
@@ -1075,7 +1082,8 @@ final class Report {
         };
     }
 
-    private static List<String> observations(AgentInfo info, long thresholdMs, String poolScope) {
+    private static List<String> observations(AgentInfo info, long thresholdMs, String poolScope,
+                                            Map<String, Long> discarded, long attributedEvents) {
         List<String> out = new ArrayList<>();
         if (info == null) {
             out.add("sem CpDAgentInfo (dump sem agente); threshold=" + thresholdMs + " ms, poolScope=" + poolScope);
@@ -1092,6 +1100,12 @@ final class Report {
         }
         if ("off".equals(info.propagate)) {
             out.add("propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties");
+        }
+        long outsideTask = discarded == null ? 0L : discarded.getOrDefault("outside-task", 0L);
+        if (outsideTask >= 10L && attributedEvents == 0L) {
+            out.add(outsideTask + " eventos sem tarefa correspondente (inicio da janela ou trabalho anterior ao attach/instrumentacao)");
+        } else if (outsideTask >= 10L) {
+            out.add(outsideTask + " eventos fora de tarefa (sem CpDTaskExec cobrindo o intervalo)");
         }
         if ("sample".equals(info.taskEventMode) || "off".equals(info.taskEventMode)) {
             out.add("amostragem de CpDTaskExec pode omitir tarefas < " + info.taskMinDurationMs + " ms");
