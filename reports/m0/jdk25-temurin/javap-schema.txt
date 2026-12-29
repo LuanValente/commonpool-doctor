@@ -1,0 +1,3 @@
+SCHEMA OK: 0 membros removidos, 1 campo novo, 0 metodos novos
+campo novo: private transient java.lang.Object $cpd$ctx;
+flags: flags: (0x1082) ACC_PRIVATE, ACC_TRANSIENT, ACC_SYNTHETIC

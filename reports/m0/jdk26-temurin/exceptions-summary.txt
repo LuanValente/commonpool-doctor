@@ -1,0 +1,3 @@
+-Xlog:exceptions=info: 0 excecoes do agente; 18 NoSuchMethodError internos do JDK (MethodHandle linkage, capturados)
+=== todas as linhas [exceptions] Exception (resumo) ===
+     18 Exception <a 'java/lang/NoSuchMethodError'
