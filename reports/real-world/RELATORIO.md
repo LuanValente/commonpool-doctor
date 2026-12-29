@@ -79,3 +79,15 @@ opções adversariais. JDK 21 Temurin. Artefatos nesta pasta.
   `merge` com JVMs distintas.
 - `--explain` é realmente útil: separou below-threshold/no-snapshot/
   non-worker/outside-task e permitiu diagnosticar B1.
+
+## Correções (bugfix B1–B5, revalidadas)
+
+Commit seguinte a este relatório no branch `m2`.
+
+- **B1** (`Report.java`): join aceita início do bloqueio dentro da tarefa (tol. 5 ms) com tolerância de fim escalonada `max(5 ms, 25% do bloco)`. Revalidação (servidor dedicado, 8 requests concorrentes): **40 eventos atribuídos** (antes: 0), os 8 `req-real-N` com ~770–825 ms e 5 eventos cada.
+- **B2** (`JfrRecorder.java` + `Config.jfr.dumpPeriod`): thread daemon `commonpool-doctor-dump` faz `dump(tmp)` + rename atômico sobre o destino a cada `jfr.dumpPeriod` (default 1m; `0/off` desliga) + `setDumpOnExit(true)`. Revalidação: **471.425 bytes com o processo vivo** (antes: 0).
+- **B3** (`Config.java`): `warnInvalidEnums()` imprime uma linha no stderr para `mode/propagate/pool.scope/task.eventMode` inválidos. Revalidação: `configuracao invalida ignorada (usando default): propagate=xyz`.
+- **B4** (`StarvationSampler.java`): SATURATED usa a fila total (`queuedTask+queuedSubmission > 0`). Revalidação (parallelism=2): 1 episódio `BLOCKED_ALL duracao=511ms peakQueued=4`.
+- **B5** (`Report.java`): contador `outside-task` alimentado também no mapa `discarded`; observação automática "N eventos fora de tarefa…" / "…sem tarefa correspondente (inicio da janela ou trabalho anterior ao attach)" quando ≥10. Revalidação: `163 eventos fora de tarefa (sem CpDTaskExec cobrindo o intervalo)`.
+
+Suíte completa: 25 testes verdes (bootstrap 8, agent 7, cli 8, junit 2).
