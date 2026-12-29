@@ -27,6 +27,7 @@
     <module>agent</module>
     <module>cli</module>
     <module>demo</module>
+    <module>junit</module>
   </modules>
 
   <properties>
@@ -53,6 +54,11 @@
         <artifactId>junit-jupiter</artifactId>
         <version>${junit.version}</version>
         <scope>test</scope>
+            </dependency>
+      <dependency>
+        <groupId>dev.commonpooldoctor</groupId>
+        <artifactId>commonpool-doctor-junit</artifactId>
+        <version>${project.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
