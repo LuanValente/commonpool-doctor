@@ -70,4 +70,4 @@ Use Conventional Commits em inglês: `feat:`, `fix:`, `docs:`, `test:`, `build:`
 
 ## Versionamento
 
-SemVer enquanto `0.y.z` (API instável). O M0 corresponde à versão 0.1.0. O `groupId` `dev.commonpooldoctor` ainda é provisório (decisão D-2).
+SemVer enquanto `0.y.z` (API instável). O M0 corresponde à linha 0.1.x (0.1.1 após o hotfix de CI). O `groupId` `dev.commonpooldoctor` ainda é provisório (decisão D-2).
