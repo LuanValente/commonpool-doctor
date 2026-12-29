@@ -1,5 +1,7 @@
 # commonpool-doctor
 
+[![CI](https://github.com/LuanValente/commonpool-doctor/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/LuanValente/commonpool-doctor/actions/workflows/ci.yml)
+
 Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
 
 **Status:** M0 concluído — spike de viabilidade (versão 0.1.1, tag `v0.1.1`). O M1 ainda não foi iniciado; veja o [roadmap](docs/10-roadmap.md).
