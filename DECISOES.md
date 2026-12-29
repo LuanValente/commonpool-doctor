@@ -25,3 +25,4 @@
 ## Itens fora do M1 (não são decisões pendentes, são escopo de M2/M3)
 
 `--format json`, `gate`/`--fail-over`, sampler/`CpDStarvation`, `propagate=mdc|otel`, OTel (INS-13, CTX-10), extensão JUnit, `merge`, `observe`, modo hook/`CpDBlock`, `--format html`. Ver `docs/10-roadmap.md`.
+| D-11 | Escopo e branch do M2 | Resolvida | 2026-12-29 | Branch `m2` a partir de `m1` @ `747a731`; versão `0.2.0-SNAPSHOT` (roadmap: M2 = v0.2). Plano em `PLANO-M2.md`; escopo no doc 10. D-9 (JSON) é entregue no WP1 do M2. |
