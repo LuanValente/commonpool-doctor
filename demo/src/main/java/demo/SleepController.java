@@ -25,7 +25,8 @@ public final class SleepController {
         IntStream.range(0, ITEMS).parallel().forEach(i -> {
             Object current = dev.commonpooldoctor.bootstrap.Bridge.current();
             lines[i] = "worker " + Thread.currentThread().getName()
-                    + " tarefa " + i + " viu snapshot " + FixtureMain.formatSnapshot(current);
+                    + " tarefa " + i + " viu snapshot " + FixtureMain.formatSnapshot(current)
+                    + " mdcRequestId=" + org.slf4j.MDC.get("requestId");
             block(i);
         });
         List<String> out = new ArrayList<>(ITEMS);

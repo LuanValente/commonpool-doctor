@@ -106,7 +106,15 @@ public final class CpdAgent {
         // 7. Bridge.init(...) via MethodHandles (provedores resolvidos fora do hook).
         //    O mapa MAP e criado aqui (bootstrap, via handles) para o modo degradado.
         Supplier<Object> capture = BoundaryCapture.create(cfg);
-        initBridge(capture, null);
+        Function<Object, AutoCloseable> attacher = null;
+        if (!"off".equals(cfg.propagate())) {
+            try {
+                attacher = new AppContextAttacher(cfg);
+            } catch (Throwable ignored) {
+                attacher = null;
+            }
+        }
+        initBridge(capture, attacher);
         initTaskMap(cfg);
 
         // 8. Gravação JFR + listener de tarefas + CpDAgentInfo (antes do banner).
