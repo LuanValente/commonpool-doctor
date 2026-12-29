@@ -64,6 +64,7 @@ Use Conventional Commits em inglês: `feat:`, `fix:`, `docs:`, `test:`, `build:`
 ## Pull Requests
 
 - Base `develop` (ou `main` para `hotfix/*`).
+- `main` e `develop` são protegidas: sem force-push, sem deleção e com o check `M0 (JDK 21)` obrigatório em Pull Requests.
 - O workflow `CI` precisa passar. Para mudanças no agente ou na demo, rode também `bash scripts/run-m0.sh "$JAVA_HOME" local`.
 - Não commite credenciais, logs locais, `target/` nem relatórios fora de `reports/m0/`.
 - Respeite as regras do doc 02: nenhum hook pode lançar exceção para a aplicação, alterar retorno ou vazar contexto entre requests.
