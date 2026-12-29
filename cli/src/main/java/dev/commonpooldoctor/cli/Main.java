@@ -169,8 +169,22 @@ public final class Main {
         if (files.size() < 2) return fail(err, "uso invalido: merge exige ao menos dois arquivos .jfr", 2);
         if (output == null) return fail(err, "uso invalido: merge exige -o <saida.jfr>", 2);
         for (Path f : files) if (!Files.isRegularFile(f)) return fail(err, "arquivo nao encontrado: " + f, 2);
-        try (java.io.OutputStream os = Files.newOutputStream(Path.of(output))) {
+        Path outPath = Path.of(output);
+        try (java.io.OutputStream os = Files.newOutputStream(outPath)) {
             for (Path f : files) os.write(Files.readAllBytes(f));
+        } catch (IOException e) {
+            return fail(err, "merge: erro de E/S ao escrever " + output + ": " + e.getMessage(), 2);
+        }
+        // Validação: relê a concatenação por inteiro. Dumps de JVMs distintas podem
+        // colidir IDs internos de tipos e quebrar a leitura no meio (Unknown string
+        // encoding); nesse caso falha explicitamente em vez de deixar arquivo ilegível.
+        try (jdk.jfr.consumer.RecordingFile rf = new jdk.jfr.consumer.RecordingFile(outPath)) {
+            while (rf.hasMoreEvents()) {
+                rf.readEvent();
+            }
+        } catch (Throwable e) {
+            try { Files.deleteIfExists(outPath); } catch (Throwable ignored) {}
+            return fail(err, "merge: concatenacao ilegivel (" + e.getMessage() + "); dumps de JVMs distintas podem colidir IDs de tipos - limite conhecido, ver reports/m2", 3);
         }
         return 0;
     }

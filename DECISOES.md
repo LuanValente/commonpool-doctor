@@ -26,3 +26,5 @@
 
 `--format json`, `gate`/`--fail-over`, sampler/`CpDStarvation`, `propagate=mdc|otel`, OTel (INS-13, CTX-10), extensão JUnit, `merge`, `observe`, modo hook/`CpDBlock`, `--format html`. Ver `docs/10-roadmap.md`.
 | D-11 | Escopo e branch do M2 | Resolvida | 2026-12-29 | Branch `m2` a partir de `m1` @ `747a731`; versão `0.2.0-SNAPSHOT` (roadmap: M2 = v0.2). Plano em `PLANO-M2.md`; escopo no doc 10. D-9 (JSON) é entregue no WP1 do M2. |
+
+| D-12 | `merge` por concatenação de chunks JFR | Resolvida c/ limitação | 2026-12-29 | Concatenação funciona para dumps da mesma JVM/layout (2 dumps OK), mas JVMs distintas podem colidir IDs internos de tipos (`Unknown string encoding`) — observado com 5–6 dumps no JDK 21 (lê 54 eventos e aborta). O `merge` valida relendo a saída; em colisão, exit 3 com mensagem clara e nenhum arquivo deixado. Alternativa futura: re-encode via `Recording` (M3). Plano WP1 já previa documentar a limitação. |

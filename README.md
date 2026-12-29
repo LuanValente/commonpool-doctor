@@ -25,7 +25,7 @@ O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do thr
 | Chave | Default | Efeito |
 |---|---|---|
 | mode | auto | auto/FIELD/MAP |
-| propagate | mdc | captura na borda (mdc/off/otel/all no contrato; M1: mdc+system properties) |
+| propagate | off | off/mdc/otel/all: captura na borda e aplica no worker (MDC por chave configurada; OTel via MethodHandle). Ver seção Propagação |
 | block.threshold | 10ms | minimo de bloqueio reportado |
 | task.minDuration | = block.threshold | emite CpDTaskExec sample |
 | task.eventMode | sample | sample/all/off |
@@ -38,7 +38,37 @@ O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do thr
 - O campo synthetic private transient Object $cpd$ctx aparece em heap dump (modo FIELD).
 - Modo MAP (attach) nao adiciona campo; usa mapa de contexto em bootstrap.
 - Custo medido (JMH curto, JDK 21): forkChild ~597 ns sem agente vs ~924 ns com agente; forkRoot ~9.6 us vs ~12.6 us; stream CPU-bound sem regressao mensuravel (±5% em 2 iteracoes). Desvio documentado: a meta de 30 ns para fork de filho nao foi atingida nesta rodada curta; refazer com warmup maior antes de release.
-- OTel e sampler de starvation sao M2; --format json/gate entram no M2.
+- Sampler de starvation (M2): episodios BLOCKED_ALL/SATURATED no relatório. OTel: captura+propagação via MethodHandle (CTX-10/INS-13 com skip documentado até CI com agente OTel).
+
+## CI: gate e JSON
+
+```bash
+# falha (exit 1) se qualquer request bloquear o pool
+java -jar commonpool-doctor-cli.jar gate app.jfr --fail-over blockedEvents=0
+# ou por p95 por request
+java -jar commonpool-doctor-cli.jar gate app.jfr --fail-over 'blockedMsPerRequestP95>50'
+# JSON validável contra report-schema-v1.json
+java -jar commonpool-doctor-cli.jar report app.jfr --format json
+```
+
+Maven (exec-plugin apontando para o jar do CLI) e Gradle (JavaExec) seguem o mesmo comando; o doc 07 §2.5 traz os exemplos completos.
+
+## Propagação de contexto (propagate)
+
+Com `propagate=mdc`, as chaves configuradas (`mdc.requestId` etc.) são aplicadas no worker durante a tarefa e restauradas ao sair — logs dentro do stream saem com o requestId (CTX-8). `propagate=otel|all` captura trace/span via MethodHandle no classpath da aplicação; sem provedor, degrada para off com um aviso.
+
+## Testes: extensão JUnit 5
+
+```java
+@ExtendWith(CommonPoolDoctorExtension.class)
+class MeuTeste {
+    @Test
+    @FailOnCommonPoolBlocking(minBlockedMs = 10)
+    void naoBloqueiaPool() { /* parallelStream com sleep falha aqui */ }
+}
+```
+
+Dependência: `dev.commonpooldoctor:commonpool-doctor-junit`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
 
 ## Quando NAO usar
 
