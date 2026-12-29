@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>dev.commonpooldoctor</groupId>
+    <artifactId>commonpool-doctor-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>commonpool-doctor-agent</artifactId>
+  <name>commonpool-doctor-agent</name>
+  <packaging>jar</packaging>
+
+  <dependencies>
+    <!-- Compile-time apenas; o jar do bootstrap é embutido como recurso. -->
+    <dependency>
+      <groupId>dev.commonpooldoctor</groupId>
+      <artifactId>commonpool-doctor-bootstrap</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>net.bytebuddy</groupId>
+      <artifactId>byte-buddy</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>embed-bootstrap-jar</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>run</goal>
+            </goals>
+            <configuration>
+              <target>
+                <mkdir dir="${project.build.outputDirectory}/META-INF/cpd"/>
+                <copy file="${project.basedir}/../bootstrap/target/commonpool-doctor-bootstrap-${project.version}.jar"
+                      tofile="${project.build.outputDirectory}/META-INF/cpd/bootstrap.jar"/>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <configuration>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <shadedArtifactAttached>false</shadedArtifactAttached>
+              <artifactSet>
+                <includes>
+                  <include>net.bytebuddy:byte-buddy</include>
+                </includes>
+              </artifactSet>
+              <relocations>
+                <relocation>
+                  <pattern>net.bytebuddy</pattern>
+                  <shadedPattern>dev.commonpooldoctor.shaded.net.bytebuddy</shadedPattern>
+                </relocation>
+                <!-- Byte Buddy usa a anotacao compile-only javax.annotation.Nonnull
+                     (jsr305) em anotacoes de tipo. Reloca-la para o stub interno
+                     evita ClassNotFoundException/TypeNotPresentException no
+                     parser de anotacoes (e ruido em -Xlog:exceptions=info). -->
+                <relocation>
+                  <pattern>javax.annotation</pattern>
+                  <shadedPattern>dev.commonpooldoctor.shaded.javax.annotation</shadedPattern>
+                </relocation>
+              </relocations>
+              <transformers>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries>
+                    <Premain-Class>dev.commonpooldoctor.agent.CpdAgent</Premain-Class>
+                    <Agent-Class>dev.commonpooldoctor.agent.CpdAgent</Agent-Class>
+                    <Can-Retransform-Classes>true</Can-Retransform-Classes>
+                    <Can-Redefine-Classes>false</Can-Redefine-Classes>
+                    <Implementation-Version>${project.version}</Implementation-Version>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+              <filters>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                    <exclude>module-info.class</exclude>
+                    <exclude>META-INF/versions/*/module-info.class</exclude>
+                  </excludes>
+                </filter>
+              </filters>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
