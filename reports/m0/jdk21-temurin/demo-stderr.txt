@@ -1,0 +1,2 @@
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+[commonpool-doctor] version=0.1.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 source=premain
