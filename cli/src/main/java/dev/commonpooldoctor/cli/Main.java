@@ -8,6 +8,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        System.out.println("commonpool-doctor CLI 0.1.0-SNAPSHOT (M0 skeleton; report/gate not implemented)");
+        System.out.println("commonpool-doctor CLI (M0 skeleton; report/gate not implemented)");
     }
 }

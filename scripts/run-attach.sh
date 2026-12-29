@@ -11,6 +11,12 @@ LABEL="$2"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+PROJECT_VERSION="$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' "$ROOT/pom.xml" | head -1 | tr -d '\r')"
+if [ -z "$PROJECT_VERSION" ]; then
+  echo "FAIL: project version not found in $ROOT/pom.xml" >&2
+  exit 4
+fi
+
 JAVA="$JDK_HOME/bin/java"
 JAVAP="$JDK_HOME/bin/javap"
 if [ ! -x "$JAVA" ] || [ ! -x "$JAVAP" ]; then
@@ -18,8 +24,8 @@ if [ ! -x "$JAVA" ] || [ ! -x "$JAVAP" ]; then
   exit 3
 fi
 
-AGENT_JAR="$ROOT/agent/target/commonpool-doctor-agent-0.1.0-SNAPSHOT.jar"
-DEMO_JAR="$ROOT/demo/target/commonpool-doctor-demo-0.1.0-SNAPSHOT.jar"
+AGENT_JAR="$ROOT/agent/target/commonpool-doctor-agent-$PROJECT_VERSION.jar"
+DEMO_JAR="$ROOT/demo/target/commonpool-doctor-demo-$PROJECT_VERSION.jar"
 OUT="$ROOT/reports/m0/$LABEL"
 rm -rf "$OUT"
 mkdir -p "$OUT"
