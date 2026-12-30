@@ -1,0 +1,60 @@
+commonpool-doctor report
+arquivos: app.jfr
+gerado em: 2026-12-30T12:30:29.7822179-03:00
+janela: 2026-12-30T12:30:29.028-03:00 .. 2026-12-30T12:30:29.315-03:00
+agente: version=0.2.0 mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 13
+Eventos de bloqueio vistos (total) .... 16 (atribuidos 13 + nao atribuidos 3)
+Thread-time bloqueado ................. 1511 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 1511 ms / 1511 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 3 eventos / 572 ms
+parallelism do commonPool ............. 7 (poolSize na inicializacao: 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /sleep          13  1511 ms  202 ms  1511 ms  1  Interpreted.afterSleep(Interpreted.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /sleep
+  6 eventos, 97 ms - Interpreted.emit(Interpreted.java:95)
+    Interpreted.emit(Interpreted.java:95)
+    Interpreted.exit(Interpreted.java:84)
+    Interpreted.exit(Interpreted.java:221)
+    Interpreted.doExec(Interpreted.java:395)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+    Interpreted.scan(Interpreted.java:1843)
+    Interpreted.runWorker(Interpreted.java:1808)
+    Interpreted.run(Interpreted.java:188)
+  7 eventos, 1414 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.block(Interpreted.java:42)
+    Interpreted.lambda$work$0(Interpreted.java:30)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+(use --requests para a tabela por request)
+
+NAO ATRIBUIDO
+3 eventos / 572 ms
+outside-task: 3
+  3 eventos, 572 ms - Interpreted.afterSleep(Interpreted.java:474)
+
+OBSERVACOES
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms
