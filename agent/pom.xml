@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
 
   <parent>
-    <groupId>dev.commonpooldoctor</groupId>
+    <groupId>io.github.luanvalente</groupId>
     <artifactId>commonpool-doctor-parent</artifactId>
     <version>0.2.0</version>
     <relativePath>../pom.xml</relativePath>
@@ -18,7 +18,7 @@
   <dependencies>
     <!-- Compile-time apenas; o jar do bootstrap é embutido como recurso. -->
     <dependency>
-      <groupId>dev.commonpooldoctor</groupId>
+      <groupId>io.github.luanvalente</groupId>
       <artifactId>commonpool-doctor-bootstrap</artifactId>
       <scope>provided</scope>
     </dependency>
