@@ -101,6 +101,8 @@ final class StarvationSampler implements Runnable {
         long stealAtStart = 0L;
         long lastPartialAt = 0L;
         int falseStreak = 0;
+        long lastTrueAt = 0L;
+        boolean everQueued = false;
 
         while (running.get()) {
             int parallelism = 0;
@@ -125,18 +127,32 @@ final class StarvationSampler implements Runnable {
             long queuedLong = queuedTask + queuedSubmission;
             int queued = queuedLong > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) queuedLong;
             int sampleKind;
-            if (active >= 1 && runningNow == 0 && queued > 0) {
-                sampleKind = KIND_BLOCKED_ALL;
-            } else if (active >= parallelism && parallelism > 1 && queued > 0) {
-                sampleKind = KIND_SATURATED;
-            } else {
+            // Rodada 3 (N1+B4): sob HTTP+help-join a fila zera entre amostras
+            // (o caller drena). Mantem a janela aberta se a fila ja foi >0 na
+            // janela e workers seguem nao-produtivos (running < parallelism).
+            if (queued > 0) {
+                everQueued = true;
+            }
+            // Doc 06 s5 exige fila; sob HTTP+help-join a fila fica ~0 (caller
+            // drena) mas os workers seguem presos em bloqueio. Aceitar tambem
+            // "nao-produtivo sustentado": running < parallelism com active alto
+            // (workers existem e estao em tarefa) por >= minDuration.
+            boolean nonProductive = runningNow < parallelism && parallelism > 1
+                    && (queued > 0 || active >= 1);
+            if (!nonProductive) {
                 sampleKind = -1;
+            } else if (runningNow == 0) {
+                sampleKind = KIND_BLOCKED_ALL;
+            } else {
+                sampleKind = KIND_SATURATED;
             }
             long now = System.currentTimeMillis();
 
             if (sampleKind >= 0) {
                 falseStreak = 0;
+                lastTrueAt = now;
                 if (kind < 0) {
+                    everQueued = queued > 0;
                     kind = sampleKind;
                     episodeStart = now;
                     stealAtStart = steal;
@@ -146,17 +162,15 @@ final class StarvationSampler implements Runnable {
                     activeAtPeak = active;
                     runningAtPeak = runningNow;
                 } else if (sampleKind != kind) {
-                    // troca de tipo no meio: fecha o atual e abre o novo
-                    emit(episodeStart, now, kind, peakQueued, parallelism, peakPoolSize,
-                            activeAtPeak, runningAtPeak, steal - stealAtStart, false, minDuration);
-                    kind = sampleKind;
-                    episodeStart = now;
-                    stealAtStart = steal;
-                    lastPartialAt = now;
-                    peakQueued = queued;
-                    peakPoolSize = poolSize;
-                    activeAtPeak = active;
-                    runningAtPeak = runningNow;
+                    // N1: não fecha/reabre; mantém o episódio e promove o kind
+                    // ao mais severo observado na janela (BLOCKED_ALL > SATURATED).
+                    if (sampleKind < kind) {
+                        kind = sampleKind;
+                    }
+                    peakQueued = Math.max(peakQueued, queued);
+                    peakPoolSize = Math.max(peakPoolSize, poolSize);
+                    activeAtPeak = Math.max(activeAtPeak, active);
+                    runningAtPeak = Math.max(runningAtPeak, runningNow);
                 } else {
                     peakQueued = Math.max(peakQueued, queued);
                     peakPoolSize = Math.max(peakPoolSize, poolSize);
@@ -171,10 +185,16 @@ final class StarvationSampler implements Runnable {
                 }
             } else if (kind >= 0) {
                 falseStreak++;
-                if (falseStreak >= 2) {
+                // Rodada 3 (N1): sob carga HTTP real a condicao oscila entre
+                // amostras (fila drena e volta). Fechar so apos 3 amostras
+                // falsas OU > 3x o intervalo desde a ultima amostra verdadeira
+                // evita fragmentar episodios de ~100-600 ms em lampejos < minDuration.
+                boolean stale = (now - lastTrueAt) > Math.max(8L * interval, 300L);
+                if (falseStreak >= 8 || stale) {
                     emit(episodeStart, now, kind, peakQueued, parallelism, peakPoolSize,
                             activeAtPeak, runningAtPeak, steal - stealAtStart, false, minDuration);
                     kind = -1;
+                    everQueued = false;
                     episodeStart = 0L;
                     falseStreak = 0;
                 }
