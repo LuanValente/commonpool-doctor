@@ -1,14 +1,28 @@
 # commonpool-doctor
 
-Agente Java para diagnosticar starvation do ForkJoinPool.commonPool() e atribuir cada bloqueio ao request de origem.
+[![CI](https://github.com/LuanValente/commonpool-doctor/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/LuanValente/commonpool-doctor/actions/workflows/ci.yml)
 
-Status: M1 (v0.1) - agente FIELD/MAP, JFR, CLI report texto. Veja o plano em PLANO-M1.md e a especificacao em docs/.
+Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
+
+Status: M2 (v0.2.0) — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation, propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
 
 ## Instalacao (3 linhas)
 
-cp commonpool-doctor-agent.jar .
-java -javaagent:commonpool-doctor-agent.jar=jfr.file=target/app.jfr -jar sua-app.jar
-java -jar commonpool-doctor-cli.jar report target/app.jfr
+```bash
+java -javaagent:commonpool-doctor-agent-0.2.0.jar=jfr.file=target/app.jfr -jar sua-app.jar
+java -jar commonpool-doctor-cli-0.2.0.jar report target/app.jfr
+```
+
+Artefatos publicados no Maven Central (`dev.commonpooldoctor`):
+
+| Artefato | Uso |
+|---|---|
+| `commonpool-doctor-bootstrap` | classpath de bootstrap (anexado pelo agente) |
+| `commonpool-doctor-agent` | `-javaagent` (jar shaded com Byte Buddy relocado) |
+| `commonpool-doctor-cli` | CLI `report`/`gate`/`merge` |
+| `commonpool-doctor-junit` | extensão JUnit 5 |
+
+`commonpool-doctor-demo` não é publicado: é apenas fixture de validação.
 
 ## Saida real (demo em JDK 21)
 
@@ -32,23 +46,28 @@ O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do thr
 | pool.scope | common | common/all (filtro no CLI) |
 | jfr.file | target/app.jfr | destino da gravacao |
 | jfr.maxSize / jfr.maxAge | 256MiB / 30m | rotacao do JFR |
+| starvation.interval / starvation.minDuration | 250 ms / 2× intervalo | sampler de starvation (DET-11/12) |
+| starvation.maxEventInterval | 30 s | episódio parcial do mesmo início |
 
 ## Limitacoes e custo
 
 - O campo synthetic private transient Object $cpd$ctx aparece em heap dump (modo FIELD).
 - Modo MAP (attach) nao adiciona campo; usa mapa de contexto em bootstrap.
-- Custo medido (JMH curto, JDK 21): forkChild ~597 ns sem agente vs ~924 ns com agente; forkRoot ~9.6 us vs ~12.6 us; stream CPU-bound sem regressao mensuravel (±5% em 2 iteracoes). Desvio documentado: a meta de 30 ns para fork de filho nao foi atingida nesta rodada curta; refazer com warmup maior antes de release.
-- Sampler de starvation (M2): episodios BLOCKED_ALL/SATURATED no relatório. OTel: captura+propagação via MethodHandle (CTX-10/INS-13 com skip documentado até CI com agente OTel).
+- Overhead medido (JMH 1.37, JDK 21 Temurin, 3 warmup + 5 medição × 1 s, 1 fork; `reports/release/bench/`): PENDENTE_BENCH
+- Sampler de starvation (M2): episodios BLOCKED_ALL/SATURATED no relatório. OTel: captura+propagação via MethodHandle (CTX-10/INS-13 com skip documentado: sem teste ponta a ponta com agente OTel local).
+- `merge` de dumps de JVMs distintas pode falhar (exit 3 com mensagem) por colisão de IDs de tipos JFR (limitação D-12).
+- Attach MAP no meio da carga não atribui tarefas que já estavam em execução no momento do attach.
+- A meta de 30 ns para fork de filho (M1) não é atingida nesta linha; o desvio fica documentado com os números medidos acima.
 
 ## CI: gate e JSON
 
 ```bash
 # falha (exit 1) se qualquer request bloquear o pool
-java -jar commonpool-doctor-cli.jar gate app.jfr --fail-over blockedEvents=0
+java -jar commonpool-doctor-cli-0.2.0.jar gate app.jfr --fail-over blockedEvents=0
 # ou por p95 por request
-java -jar commonpool-doctor-cli.jar gate app.jfr --fail-over 'blockedMsPerRequestP95>50'
+java -jar commonpool-doctor-cli-0.2.0.jar gate app.jfr --fail-over 'blockedMsPerRequestP95>50'
 # JSON validável contra report-schema-v1.json
-java -jar commonpool-doctor-cli.jar report app.jfr --format json
+java -jar commonpool-doctor-cli-0.2.0.jar report app.jfr --format json
 ```
 
 Maven (exec-plugin apontando para o jar do CLI) e Gradle (JavaExec) seguem o mesmo comando; o doc 07 §2.5 traz os exemplos completos.
@@ -68,12 +87,12 @@ class MeuTeste {
 }
 ```
 
-Dependência: `dev.commonpooldoctor:commonpool-doctor-junit`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
+Dependência: `dev.commonpooldoctor:commonpool-doctor-junit:0.2.0`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
 
 ## Quando NAO usar
 
 - Se voce nao usa commonPool()/parallelStream ou ForkJoinPool no caminho critico.
-- Se precisa de atribuicao exata por thread (use BlockHound/OTel no M2+).
+- Se precisa de atribuicao exata por thread (use BlockHound/OTel).
 - Em JVMs muito antigas sem JFR (pre-11) ou com politica que proiba -javaagent/-XX:+EnableDynamicAgentLoading para attach.
 - Attach dinâmico (`agentmain`) emite 4 linhas `WARNING: A Java agent has been loaded dynamically…` do próprio JDK no stderr. Nao é erro do agente. Se o time controla a JVM, use `-XX:+EnableDynamicAgentLoading`; em diagnóstico pontual, aceite o ruído (N6).
 
@@ -82,13 +101,14 @@ Dependência: `dev.commonpooldoctor:commonpool-doctor-junit`. O teste falha com 
 | Modulo | Papel |
 |---|---|
 | bootstrap | Bridge, TraceSnapshot, TaskContextMap - Bootstrap ClassLoader |
-| agent | premain/agentmain, transformer FIELD/MAP, JFR CpDTaskExec/CpDAgentInfo |
-| cli | report texto (join temporal doc 06 secao 3), exit codes 0/2/3/4 |
-| demo | FixtureMain run/serve (/sleep, /cpu), AttachTool |
+| agent | premain/agentmain, transformer FIELD/MAP, JFR CpDTaskExec/CpDAgentInfo/CpDStarvation |
+| cli | report texto/JSON, gate, merge; exit codes 0/1/2/3/4 |
+| junit | extensão JUnit 5 (`@FailOnCommonPoolBlocking`) |
+| demo | FixtureMain run/serve (/sleep, /cpu), AttachTool (não publicado) |
 
 ## Evidencias
 
-Matriz M1 nos JDKs 17/21/25/26 (premain FIELD) e JDK 21 attach MAP: reports/m1/.
+Matrizes M1 e M2 nos JDKs 17/21/25/26 (premain FIELD e attach MAP) em `reports/m1/` e `reports/m2/`. Rodadas de campo em `reports/real-world/` (`RELATORIO*.md`). Benchmark de release em `reports/release/bench/`.
 
 ## Licenca
 
