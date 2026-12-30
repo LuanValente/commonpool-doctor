@@ -1,0 +1,9 @@
+worker ForkJoinPool.commonPool-worker-4 tarefa 0 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-7 tarefa 1 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-1 tarefa 2 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-3 tarefa 3 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-6 tarefa 4 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker demo-http tarefa 5 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-2 tarefa 6 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+worker ForkJoinPool.commonPool-worker-5 tarefa 7 viu snapshot TraceSnapshot[requestId=req-m0-001, traceId=trace-m0-abc, spanId=span-m0-1, endpoint=GET /sleep, otelContext=null] mdcRequestId=req-m0-001
+

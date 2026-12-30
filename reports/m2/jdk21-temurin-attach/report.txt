@@ -1,0 +1,38 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\m2\jdk21-temurin-attach\app.jfr
+gerado em: 2026-12-29T19:41:40.9721266-03:00
+janela: 2026-12-29T19:41:38.377-03:00 .. 2026-12-29T19:41:38.645-03:00
+agente: version=0.2.0-SNAPSHOT mode=MAP jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 0
+Eventos de bloqueio (>= 10 ms) ........ 0
+Thread-time bloqueado ................. 0 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 0 ms / 0 ms
+Requests afetados ..................... 0
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 55 eventos / 6230 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+(nenhum endpoint com bloqueio atribuido)
+
+TOP STACKS POR ENDPOINT
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+(use --requests para a tabela por request)
+
+NAO ATRIBUIDO
+55 eventos / 6230 ms
+outside-task: 55
+  49 eventos, 6107 ms - Interpreted.afterSleep(Interpreted.java:474)
+  6 eventos, 123 ms - Interpreted.emit(Interpreted.java:95)
+
+OBSERVACOES
+- mode=MAP (attach): atribuicao por intervalo via TaskContextMap
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

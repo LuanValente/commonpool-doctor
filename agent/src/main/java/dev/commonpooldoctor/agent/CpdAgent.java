@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.jar.JarFile;
+import java.util.concurrent.ForkJoinPool;
 
 /**
  * Agente commonpool-doctor (M0).
@@ -26,6 +27,8 @@ public final class CpdAgent {
     private static final String BOOTSTRAP_RESOURCE = "/META-INF/cpd/bootstrap.jar";
     private static final String FALLBACK_VERSION = "dev";
     private static final List<JarFile> KEEP_OPEN = new ArrayList<>();
+    private static volatile JfrRecorder recorder;
+    private static volatile StarvationSampler sampler;
 
     private CpdAgent() {
     }
@@ -101,10 +104,43 @@ public final class CpdAgent {
         }
 
         // 7. Bridge.init(...) via MethodHandles (provedores resolvidos fora do hook).
+        //    O mapa MAP e criado aqui (bootstrap, via handles) para o modo degradado.
         Supplier<Object> capture = BoundaryCapture.create(cfg);
-        initBridge(capture, null);
+        Function<Object, AutoCloseable> attacher = null;
+        if (!"off".equals(cfg.propagate())) {
+            try {
+                attacher = new AppContextAttacher(cfg);
+            } catch (Throwable ignored) {
+                attacher = null;
+            }
+        }
+        initBridge(capture, attacher);
+        initTaskMap(cfg);
 
-        // 8. Banner: uma linha com modo, versão e JDK.
+        // 8. Gravação JFR + listener de tarefas + CpDAgentInfo (antes do banner).
+        JfrRecorder rec = JfrRecorder.start(cfg);
+        recorder = rec;
+        installShutdownInfo(rec, cfg, mode);
+        TaskListenerImpl listener = new TaskListenerImpl(cfg);
+        initTaskListener(listener);
+        StarvationSampler s = null;
+        boolean starvationOn = false;
+        if (cfg.starvationEnabled()) {
+            try {
+                if (ForkJoinPool.commonPool().getParallelism() > 1) {
+                    s = new StarvationSampler(cfg);
+                    s.start();
+                    starvationOn = s.isRunning();
+                }
+            } catch (Throwable ignored) {
+                starvationOn = false;
+            }
+        }
+        sampler = s;
+        installSamplerShutdown(s);
+        emitAgentInfo(rec, cfg, mode, version());
+
+        // 9. Banner: uma linha com modo, versão e JDK.
         banner(mode, source);
 
         String fieldError = transformer.lastError();
@@ -148,6 +184,157 @@ public final class CpdAgent {
                 "init",
                 MethodType.methodType(void.class, Supplier.class, Function.class));
         init.invoke(capture, attacher);
+    }
+
+    /** Cria o TaskContextMap no bootstrap (modo MAP) e registra no Bridge. */
+    private static void initTaskMap(Config cfg) {
+        try {
+            Class<?> bridge = Class.forName(BRIDGE, false, null);
+            Class<?> mapClass = Class.forName(
+                    "dev.commonpooldoctor.bootstrap.TaskContextMap", false, null);
+            Class<?> listenerClass = Class.forName(
+                    "dev.commonpooldoctor.bootstrap.TaskListener", false, null);
+            Object map = MethodHandles.publicLookup()
+                    .findConstructor(mapClass, MethodType.methodType(void.class, long.class))
+                    .invoke(cfg.mapMaxEntries());
+            MethodHandles.publicLookup()
+                    .findStatic(bridge, "initTaskTracking",
+                            MethodType.methodType(void.class, listenerClass, mapClass))
+                    .invoke(null, map);
+        } catch (Throwable t) {
+            try {
+                System.err.println("[commonpool-doctor] MAP context map unavailable; "
+                        + "degraded attribution: " + t);
+                System.err.flush();
+            } catch (Throwable ignored) {
+                // nada a fazer
+            }
+        }
+    }
+
+    /** Registra o listener no Bridge (bootstrap) via MethodHandles. */
+    private static void initTaskListener(Object listener) {
+        try {
+            Class<?> bridge = Class.forName(BRIDGE, false, null);
+            Class<?> listenerClass = Class.forName(
+                    "dev.commonpooldoctor.bootstrap.TaskListener", false, null);
+            MethodHandles.publicLookup()
+                    .findStatic(bridge, "initTaskTracking",
+                            MethodType.methodType(void.class, listenerClass,
+                                    Class.forName("dev.commonpooldoctor.bootstrap.TaskContextMap", false, null)))
+                    .invoke(listener, existingMapViaBridge(bridge));
+        } catch (Throwable t) {
+            try {
+                System.err.println("[commonpool-doctor] task listener unavailable: " + t);
+                System.err.flush();
+            } catch (Throwable ignored) {
+                // nada a fazer
+            }
+        }
+    }
+
+    private static Object existingMapViaBridge(Class<?> bridge) throws Throwable {
+        return MethodHandles.publicLookup()
+                .findStatic(bridge, "contextMap",
+                        MethodType.methodType(
+                                Class.forName("dev.commonpooldoctor.bootstrap.TaskContextMap", false, null)))
+                .invoke();
+    }
+
+    /** Emite 1 CpDAgentInfo (start); o shutdown hook emite o segundo antes de stop(). */
+    private static void emitAgentInfo(Object recObj, Config cfg, String mode, String agentVersion) {
+        JfrRecorder rec = (JfrRecorder) recObj;
+        try {
+            if (rec == null || !rec.isStarted()) {
+                return;
+            }
+            CpDAgentInfo info = new CpDAgentInfo();
+            if (!info.isEnabled()) {
+                return;
+            }
+            info.version = agentVersion;
+            info.mode = mode;
+            try {
+                Object map = existingMapViaBridge(Class.forName(BRIDGE, false, null));
+                if (map != null && "MAP".equals(mode)) {
+                    Object degraded = map.getClass().getMethod("isDegraded").invoke(map);
+                    if (Boolean.TRUE.equals(degraded)) {
+                        info.mode = "MAP-DEGRADED";
+                    }
+                }
+            } catch (Throwable ignored) {
+                // mantém o modo base
+            }
+            info.jdk = System.getProperty("java.version", "unknown")
+                    + " " + System.getProperty("java.vm.version", "");
+            info.propagate = cfg.propagate();
+            info.blockThresholdMs = cfg.blockThresholdMs();
+            info.taskMinDurationMs = cfg.taskMinDurationMs();
+            info.taskEventMode = cfg.taskEventMode();
+            info.poolScope = cfg.poolScope();
+            try {
+                ForkJoinPool common = ForkJoinPool.commonPool();
+                info.parallelism = common.getParallelism();
+                info.poolSize = common.getPoolSize();
+            } catch (Throwable ignored) {
+                info.parallelism = 0;
+                info.poolSize = 0;
+            }
+            info.starvation = (sampler != null && sampler.isRunning());
+            info.jfrFile = cfg.jfrFile();
+            info.jfrMaxSize = cfg.jfrMaxSizeRaw();
+            info.jfrMaxAge = cfg.jfrMaxAgeRaw();
+            info.detectMode = "jfr";
+            info.commit();
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
+    }
+
+    /**
+     * Hook de shutdown: emite o segundo CpDAgentInfo e para a gravação.
+     * O hook do JfrRecorder é idempotente e pode rodar antes ou depois deste.
+     */
+    private static void installShutdownInfo(Object recObj, Config cfg, String mode) {
+        JfrRecorder rec = (JfrRecorder) recObj;
+        try {
+            if (rec == null) {
+                return;
+            }
+            Thread hook = new Thread(() -> {
+                try {
+                    emitAgentInfo(rec, cfg, mode, version());
+                } catch (Throwable ignored) {
+                    // nunca propaga
+                }
+                try {
+                    rec.stop();
+                } catch (Throwable ignored) {
+                    // nunca propaga
+                }
+            }, "commonpool-doctor-info-shutdown");
+            hook.setDaemon(true);
+            Runtime.getRuntime().addShutdownHook(hook);
+        } catch (Throwable ignored) {
+            // JVM encerrando: sem segundo info
+        }
+    }
+
+    /** Shutdown: para o sampler (emite episódio aberto, se houver) antes do stop da gravação. */
+    private static void installSamplerShutdown(Object samplerObj) {
+        try {
+            StarvationSampler s = (StarvationSampler) samplerObj;
+            if (s == null) return;
+            Thread hook = new Thread(() -> {
+                try { s.stop(); } catch (Throwable ignored) {}
+                // dá tempo de o sampler emitir o episódio final antes de a gravação fechar
+                try { Thread.sleep(50L); } catch (Throwable ignored) {}
+            }, "commonpool-doctor-sampler-stop");
+            hook.setDaemon(true);
+            Runtime.getRuntime().addShutdownHook(hook);
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
     }
 
     private static void banner(String mode, String source) {

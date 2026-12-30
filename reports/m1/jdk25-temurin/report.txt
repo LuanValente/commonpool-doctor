@@ -1,0 +1,51 @@
+commonpool-doctor report
+arquivos: reports\m1\jdk25-temurin\app.jfr
+gerado em: 2026-12-29T19:23:23.8158001-03:00
+janela: 2026-12-29T19:22:58.866-03:00 .. 2026-12-29T19:22:59.122-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=25.0.5.1 25.0.5.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=false detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 7
+Thread-time bloqueado ................. 1414 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 1414 ms / 1414 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 0
+Nao atribuido ......................... 7 eventos / 315 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /sleep          7  1414 ms  202 ms  1414 ms  1  Interpreted.block(Interpreted.java:41)
+
+TOP STACKS POR ENDPOINT
+GET /sleep
+  7 eventos, 1414 ms - Interpreted.block(Interpreted.java:41)
+    Interpreted.block(Interpreted.java:41)
+    Interpreted.lambda$work$0(Interpreted.java:29)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:207)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:710)
+    Interpreted.copyInto(Interpreted.java:570)
+    Interpreted.compute(Interpreted.java:293)
+    Interpreted.exec(Interpreted.java:759)
+    Interpreted.doExec(Interpreted.java:511)
+    Interpreted.topLevelExec(Interpreted.java:1450)
+    Interpreted.runWorker(Interpreted.java:2019)
+
+STARVATION
+nenhum episodio registrado (sampler a partir do M2)
+
+REQUESTS AFETADOS
+req-m0-001 trace-m0-abc GET /sleep 1414 ms 7 eventos Interpreted.block(Interpreted.java:41)
+
+NAO ATRIBUIDO
+7 eventos / 315 ms
+outside-task: 7
+  1 eventos, 202 ms - Interpreted.block(Interpreted.java:41)
+  6 eventos, 112 ms - Interpreted.emit(Interpreted.java:95)
+
+OBSERVACOES
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

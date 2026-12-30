@@ -1,47 +1,63 @@
 package demo;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import dev.commonpooldoctor.bootstrap.Bridge;
 import dev.commonpooldoctor.bootstrap.TraceSnapshot;
 import org.slf4j.MDC;
 
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.IntStream;
 
 /**
- * Demo do M0: endpoint /sleep com parallelStream de 8 itens, cada um com
- * Thread.sleep(200), MDC preenchido na thread do request. O buffer de eventos
- * do M0 (sem JFR) imprime "worker X tarefa Y viu snapshot Z" para todos os itens.
+ * Demo do M1 (WP3): dois modos.
+ *
+ * <p><b>run</b> (default, 1 comando): executa {@code GET /sleep} (8 itens x
+ * 200 ms em parallelStream, MDC com endpoint {@code GET /sleep}) e
+ * {@code GET /cpu} (10k itens CPU, endpoint {@code GET /cpu}), imprime o
+ * resultado e encerra (o shutdown hook fecha o JFR).</p>
+ *
+ * <p><b>serve</b>: HttpServer do JDK com {@code /sleep} e {@code /cpu},
+ * MDC por request. Flags legadas de attach ({@code --preload-forkjoin},
+ * {@code --wait-ms}, {@code --allow-uninstrumented}) continuam aceitas.</p>
  */
 public final class FixtureMain {
-    private static final int ITEMS = 8;
-    private static final long SLEEP_MS = 200L;
     private static final String REQUEST_ID = "req-m0-001";
     private static final String TRACE_ID = "trace-m0-abc";
     private static final String SPAN_ID = "span-m0-1";
-    private static final String ENDPOINT = "/sleep";
 
     private FixtureMain() {
     }
 
     public static void main(String[] args) throws Exception {
+        String mode = "run";
         boolean allowUninstrumented = false;
         boolean preload = false;
         long waitMs = 0L;
+        int port = 8080;
         for (String arg : args) {
-            if ("--allow-uninstrumented".equals(arg)) {
+            if ("run".equals(arg) || "serve".equals(arg)) {
+                mode = arg;
+            } else if ("--allow-uninstrumented".equals(arg)) {
                 allowUninstrumented = true;
             } else if ("--preload-forkjoin".equals(arg)) {
                 preload = true;
             } else if (arg.startsWith("--wait-ms=")) {
                 waitMs = Long.parseLong(arg.substring("--wait-ms=".length()));
+            } else if (arg.startsWith("--port=")) {
+                port = Integer.parseInt(arg.substring("--port=".length()));
             }
         }
 
-        // PID para o teste de attach em runtime (agentmain).
         System.out.println("PID=" + ProcessHandle.current().pid());
         System.out.flush();
 
         if (preload) {
-            // Força ForkJoinTask já carregada antes do attach -> agentmain cai em MAP.
             int warm = IntStream.range(0, 16).parallel().sum();
             System.out.println("preload-forkjoin: sum=" + warm);
             System.out.flush();
@@ -50,65 +66,56 @@ public final class FixtureMain {
             Thread.sleep(waitMs);
         }
 
-        // Prova que o bridge veio do Bootstrap ClassLoader (loader == null).
-        // Fica depois do wait para o alvo de attach (sem agente no boot) não tocar no Bridge antes do attach.
         System.out.println("bootstrap loaders: Bridge=" + Bridge.class.getClassLoader()
                 + " TraceSnapshot=" + TraceSnapshot.class.getClassLoader());
         System.out.flush();
 
-        // Thread do request (main) com MDC preenchido.
-        MDC.put("requestId", REQUEST_ID);
-        MDC.put("traceId", TRACE_ID);
-        MDC.put("spanId", SPAN_ID);
-        MDC.put("endpoint", ENDPOINT);
+        if ("serve".equals(mode)) {
+            serve(port);
+        } else {
+            run(allowUninstrumented);
+        }
+    }
+
+    private static void run(boolean allowUninstrumented) {
+        // GET /sleep
+        putMdc(REQUEST_ID, TRACE_ID, SPAN_ID, SleepController.ENDPOINT);
         String before = mdcSnapshot();
         System.out.println("request thread: " + Thread.currentThread().getName()
                 + " mdc antes=" + before);
         System.out.flush();
 
-        String[] lines = new String[ITEMS];
-        boolean[] ok = new boolean[ITEMS];
-
-        // GET /sleep: parallelStream de 8 itens com sleep(200).
-        IntStream.range(0, ITEMS).parallel().mapToObj(i -> {
-            Object current = Bridge.current();
-            ok[i] = current instanceof TraceSnapshot snapshot
-                    && REQUEST_ID.equals(snapshot.requestId())
-                    && TRACE_ID.equals(snapshot.traceId())
-                    && SPAN_ID.equals(snapshot.spanId())
-                    && ENDPOINT.equals(snapshot.endpoint());
-            lines[i] = "worker " + Thread.currentThread().getName()
-                    + " tarefa " + i + " viu snapshot " + formatSnapshot(current);
-            try {
-                Thread.sleep(SLEEP_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        List<String> lines = SleepController.work(0);
+        int good = 0;
+        for (String line : lines) {
+            System.out.println(line);
+            System.out.flush();
+            if (line != null && line.contains(REQUEST_ID) && line.contains(TRACE_ID)
+                    && line.contains(SPAN_ID) && line.contains(SleepController.ENDPOINT)) {
+                good++;
             }
-            return i;
-        }).toList();
+        }
+        System.out.println("itens com snapshot valido: " + good + "/" + SleepController.ITEMS);
 
         String after = mdcSnapshot();
         System.out.println("MDC depois do join: " + after);
         boolean mdcIntact = before.equals(after);
         System.out.println("MDC intacto: " + mdcIntact);
+        MDC.clear();
 
-        int good = 0;
-        for (int i = 0; i < ITEMS; i++) {
-            System.out.println(lines[i] != null ? lines[i]
-                    : "worker ? tarefa " + i + " viu snapshot null");
-            if (ok[i]) {
-                good++;
-            }
-        }
-        System.out.println("itens com snapshot valido: " + good + "/" + ITEMS);
+        // GET /cpu (sem bloqueio: nao deve aparecer no report)
+        putMdc("req-m1-cpu-001", TRACE_ID, SPAN_ID, CpuController.ENDPOINT);
+        long cpuSum = CpuController.work();
+        System.out.println("GET /cpu sum=" + cpuSum + " itens=" + CpuController.ITEMS);
         System.out.flush();
+        MDC.clear();
 
         if (!mdcIntact) {
             System.err.println("FALHA: MDC da thread do request mudou depois do join");
             System.exit(1);
         }
-        if (!allowUninstrumented && good != ITEMS) {
-            System.err.println("FALHA: " + (ITEMS - good) + " item(ns) sem snapshot esperado");
+        if (!allowUninstrumented && good != SleepController.ITEMS) {
+            System.err.println("FALHA: " + (SleepController.ITEMS - good) + " item(ns) sem snapshot esperado");
             System.exit(1);
         }
         if (allowUninstrumented && good == 0) {
@@ -116,12 +123,65 @@ public final class FixtureMain {
         }
     }
 
-    /**
-     * Formata o snapshot sem chamar TraceSnapshot.toString() gerado pelo record:
-     * o ObjectMethods.toString() usa MethodHandles e gera ruido no
-     * -Xlog:exceptions=info do JDK 21 em cada worker (nao e excecao do agente).
-     */
-    private static String formatSnapshot(Object value) {
+    private static void serve(int port) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server.createContext("/sleep", new SleepHandler());
+        server.createContext("/cpu", new CpuHandler());
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "demo-http");
+            t.setDaemon(false);
+            return t;
+        }));
+        server.start();
+        System.out.println("SERVER READY port=" + server.getAddress().getPort()
+                + " endpoints=/sleep,/cpu");
+        System.out.flush();
+        new CountDownLatch(1).await();
+    }
+
+    private static final class SleepHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws java.io.IOException {
+            putMdc(REQUEST_ID, TRACE_ID, SPAN_ID, SleepController.ENDPOINT);
+            try {
+                List<String> lines = SleepController.work(0);
+                respond(exchange, String.join("\n", lines) + "\n");
+            } finally {
+                MDC.clear();
+            }
+        }
+    }
+
+    private static final class CpuHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws java.io.IOException {
+            putMdc("req-m1-cpu-001", TRACE_ID, SPAN_ID, CpuController.ENDPOINT);
+            try {
+                long sum = CpuController.work();
+                respond(exchange, "GET /cpu sum=" + sum + " itens=" + CpuController.ITEMS + "\n");
+            } finally {
+                MDC.clear();
+            }
+        }
+    }
+
+    private static void respond(HttpExchange exchange, String body) throws java.io.IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    private static void putMdc(String requestId, String traceId, String spanId, String endpoint) {
+        MDC.put("requestId", requestId);
+        MDC.put("traceId", traceId);
+        MDC.put("spanId", spanId);
+        MDC.put("endpoint", endpoint);
+    }
+
+    static String formatSnapshot(Object value) {
         if (value instanceof TraceSnapshot s) {
             StringBuilder sb = new StringBuilder("TraceSnapshot[requestId=");
             sb.append(s.requestId())

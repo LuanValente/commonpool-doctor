@@ -1,0 +1,41 @@
+# Changelog
+
+Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e SemVer enquanto `0.y.z`.
+
+## [0.2.0] — 2026-12-30
+
+M2: operação da CLI (gate/JSON/merge), starvation, propagação de contexto, MAP maduro, extensão JUnit e build de publicação no Maven Central.
+
+### Adicionado
+- CLI: `--format json` (schema v1 em `report-schema-v1.json`), `gate --fail-over`, `merge`, filtros `--requests`, `--endpoint`, `--min-blocked-ms`, `--max-stack-frames`.
+- Agente: evento `CpDStarvation` + sampler daemon com episódios BLOCKED_ALL/SATURATED (DET-11/12) e agrupamento por rajada.
+- Propagação de contexto `propagate=mdc|otel|all` (MDC por chave configurada; OTel via MethodHandle; degrada para off com aviso quando ausente).
+- Modo MAP maduro: `TaskContextMap` com listras, `maxEntries` e `MAP-DEGRADED` no `CpDAgentInfo`.
+- Módulo `commonpool-doctor-junit`: extensão JUnit 5 com `@FailOnCommonPoolBlocking`.
+- Profile Maven `release` no `pom.xml` pai: sources jar, javadoc jar (`doclint=none`), assinatura GPG, `central-publishing-maven-plugin` (exclui `commonpool-doctor-demo`). Metadados `scm`, `developers`, `issueManagement` e `url` para o Central.
+
+### Corrigido
+- Atribuição de bloqueios: join temporal ajustado (tolerância do fim do bloco e exclusão de worker ocioso), mais eventos atribuídos sob carga (N2).
+- Sampler de starvation: mantém episódio enquanto `running < parallelism` e há fila ou trabalhadores ativos; kind decidido pelo pico da janela (N1/B4).
+- Relatório: linha de total de eventos de bloqueio vistos (N3), `unattributed.stacks[]` preenchido no JSON (N4), `poolSize` rotulado como "na inicializacao" (N5).
+- Dump periódico legível após kill abrupto; aviso único para configuração inválida; observação de attach dinâmico no README (N6).
+- README documenta o aviso do JDK para attach dinâmico (`-XX:+EnableDynamicAgentLoading`).
+
+### Overhead medido (release)
+JMH 1.37, JDK 21 Temurin, 3 warmup + 5 iterações de 1 s, 1 fork (`reports/release/bench/`):
+
+| Benchmark | sem agente | FIELD | MAP |
+|---|---|---|---|
+| cpuStream (ns/op) | 4.086.206 | 3.795.989 | 3.429.173 |
+| forkChild (ns/op) | 556 | 859 | 812 |
+| forkRoot (ns/op) | 8.645 | 8.800 | 14.096 |
+| doExecTrivial (ns/op) | 0,414 | 0,410 | 0,643 |
+
+Custo do agente no fork de filho ~250–300 ns; `cpuStream` dentro do ruído (erro de ±5–20%, 1 fork). A meta de 30 ns para fork de filho não é atingida.
+
+### Limitações conhecidas
+- `merge` de dumps de JVMs distintas pode falhar (exit 3 com mensagem) por colisão de IDs de tipos JFR (D-12).
+- Attach MAP no meio da carga não atribui tarefas já em execução.
+- Propagação OTel sem teste ponta a ponta (CTX-10/INS-13 sem agente OTel local).
+
+[0.2.0]: https://github.com/LuanValente/commonpool-doctor/releases/tag/v0.2.0

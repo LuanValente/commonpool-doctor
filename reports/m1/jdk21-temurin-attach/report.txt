@@ -1,0 +1,47 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\m1\jdk21-temurin-attach\app.jfr
+gerado em: 2026-12-29T19:24:01.5691558-03:00
+janela: 2026-12-29T19:23:58.961-03:00 .. 2026-12-29T19:23:59.264-03:00
+agente: version=0.2.0-SNAPSHOT mode=MAP jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=false detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 6
+Thread-time bloqueado ................. 66 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 66 ms / 66 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 0
+Nao atribuido ......................... 8 eventos / 1717 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /cpu            6  66 ms  11 ms  66 ms  1  Interpreted.emit(Interpreted.java:95)
+
+TOP STACKS POR ENDPOINT
+GET /cpu
+  6 eventos, 66 ms - Interpreted.emit(Interpreted.java:95)
+    Interpreted.emit(Interpreted.java:95)
+    Interpreted.exit(Interpreted.java:84)
+    Interpreted.exit(Interpreted.java:221)
+    Interpreted.doExec(Interpreted.java:395)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+    Interpreted.scan(Interpreted.java:1843)
+    Interpreted.runWorker(Interpreted.java:1808)
+    Interpreted.run(Interpreted.java:188)
+
+STARVATION
+nenhum episodio registrado (sampler a partir do M2)
+
+REQUESTS AFETADOS
+req-m1-cpu-001 trace-m0-abc GET /cpu 66 ms 6 eventos Interpreted.emit(Interpreted.java:95)
+
+NAO ATRIBUIDO
+8 eventos / 1717 ms
+outside-task: 8
+  8 eventos, 1717 ms - Interpreted.afterSleep(Interpreted.java:474)
+
+OBSERVACOES
+- mode=MAP (attach): atribuicao por intervalo via TaskContextMap
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

@@ -7,13 +7,19 @@
   <parent>
     <groupId>dev.commonpooldoctor</groupId>
     <artifactId>commonpool-doctor-parent</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.2.0</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
   <artifactId>commonpool-doctor-demo</artifactId>
   <name>commonpool-doctor-demo</name>
   <packaging>jar</packaging>
+
+  <!-- Fixture de validação: não é publicado no Maven Central. -->
+  <properties>
+    <maven.source.skip>true</maven.source.skip>
+    <maven.javadoc.skip>true</maven.javadoc.skip>
+  </properties>
 
   <dependencies>
     <!-- O Bridge vem do Bootstrap ClassLoader (jar anexado pelo agente). -->

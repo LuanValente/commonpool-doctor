@@ -1,0 +1,22 @@
+commonpool-doctor report
+arquivos: reports\real-world\t9.jfr
+gerado em: 2026-12-29T20:17:42.6991882-03:00
+janela: 2026-12-29T20:17:36.945-03:00 .. 2026-12-29T20:17:37.234-03:00
+agente: version=0.2.0-SNAPSHOT mode=MAP jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 0
+Eventos de bloqueio (>= 10 ms) ........ 0
+Thread-time bloqueado ................. 0 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 0 ms / 0 ms
+Requests afetados ..................... 0
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 72 eventos / 16291 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+(nenhum endpoint com bloqueio atribuido)
+
+TOP STACKS POR ENDPOINT
+

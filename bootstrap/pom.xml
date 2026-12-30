@@ -7,7 +7,7 @@
   <parent>
     <groupId>dev.commonpooldoctor</groupId>
     <artifactId>commonpool-doctor-parent</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.2.0</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
@@ -15,5 +15,12 @@
   <name>commonpool-doctor-bootstrap</name>
   <packaging>jar</packaging>
 
-  <!-- Sem dependências e sem module-info: vai para o Bootstrap ClassLoader. -->
+  <!-- Sem dependências de runtime e sem module-info: vai para o Bootstrap ClassLoader.
+       JUnit entra apenas em escopo de teste. -->
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+    </dependency>
+  </dependencies>
 </project>

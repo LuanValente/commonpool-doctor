@@ -1,0 +1,38 @@
+commonpool-doctor report
+arquivos: reports\real-world\real-dump.jfr
+gerado em: 2026-12-29T20:18:30.7409575-03:00
+janela: 2026-12-29T20:18:16.767-03:00 .. 2026-12-29T20:18:19.384-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=mdc blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 0
+Eventos de bloqueio (>= 10 ms) ........ 0
+Thread-time bloqueado ................. 0 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 0 ms / 0 ms
+Requests afetados ..................... 0
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 273 eventos / 36437 ms
+parallelism do commonPool ............. 7 (poolSize 0)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+(nenhum endpoint com bloqueio atribuido)
+
+TOP STACKS POR ENDPOINT
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+(nenhum request afetado)
+
+NAO ATRIBUIDO
+273 eventos / 36437 ms
+outside-task: 273
+  219 eventos, 18229 ms - Interpreted.afterSleep(Interpreted.java:474)
+  1 eventos, 10080 ms - Native.wait0(Native:-1)
+  51 eventos, 8093 ms - Native.park(Native:-1)
+  2 eventos, 34 ms - Interpreted.emit(Interpreted.java:95)
+
+OBSERVACOES
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms
