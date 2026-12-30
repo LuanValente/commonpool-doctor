@@ -71,7 +71,7 @@ Use Conventional Commits em inglês: `feat:`, `fix:`, `docs:`, `test:`, `build:`
 
 ## Versionamento
 
-SemVer enquanto `0.y.z` (API instável). O M0 corresponde à linha 0.1.x, o M1 à 0.1.1 e o M2 à 0.2.0. O `groupId` `dev.commonpooldoctor` está congelado (decisão D-2).
+SemVer enquanto `0.y.z` (API instável). O M0 corresponde à linha 0.1.x, o M1 à 0.1.1 e o M2 à 0.2.0. O `groupId` `io.github.luanvalente` reflete o namespace verificado no Sonatype (decisão D-14).
 
 ## Publicação no Maven Central (release)
 
@@ -81,7 +81,7 @@ O build de publicação fica no profile `release` do `pom.xml` pai
 
 Configuração única da máquina/CI (fora do repositório):
 
-- Conta no Sonatype Central Portal e namespace `dev.commonpooldoctor` verificado
+- Conta no Sonatype Central Portal e namespace `io.github.luanvalente` verificado
   pelo fluxo do portal (registro DNS do domínio `commonpooldoctor.dev` ou
   arquivo de verificação no repositório GitHub, conforme o portal oferecer).
 - Chave GPG com a pública publicada em keyserver. A chave **não** fica no POM:
