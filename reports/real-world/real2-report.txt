@@ -1,0 +1,58 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\real-world\real2.jfr
+gerado em: 2026-12-29T20:27:40.9826743-03:00
+janela: 2026-12-29T20:27:33.973-03:00 .. 2026-12-29T20:27:36.455-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=mdc blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 40
+Thread-time bloqueado ................. 6334 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 825 ms / 825 ms
+Requests afetados ..................... 8
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 163 eventos / 20742 ms
+parallelism do commonPool ............. 7 (poolSize 0)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /work           40  6334 ms  166 ms  825 ms  8  Interpreted.afterSleep(Interpreted.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /work
+  40 eventos, 6334 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.lambda$handle$0(Interpreted.java:40)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+req-real-6  GET /work 825 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-8  GET /work 805 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-2  GET /work 798 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-4  GET /work 793 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-5  GET /work 788 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-1  GET /work 777 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-3  GET /work 773 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-7  GET /work 772 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+
+NAO ATRIBUIDO
+163 eventos / 20742 ms
+outside-task: 163
+  111 eventos, 13410 ms - Interpreted.afterSleep(Interpreted.java:474)
+  49 eventos, 7286 ms - Native.park(Native:-1)
+  3 eventos, 45 ms - Interpreted.emit(Interpreted.java:95)
+
+OBSERVACOES
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

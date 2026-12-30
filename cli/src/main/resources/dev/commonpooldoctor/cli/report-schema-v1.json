@@ -1,0 +1,359 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://commonpool-doctor.dev/schemas/report-v1.json",
+  "title": "commonpool-doctor report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "tool",
+    "generatedAt",
+    "files",
+    "agent",
+    "window",
+    "summary",
+    "endpoints",
+    "episodes",
+    "unattributed",
+    "requests"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "tool": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "agent": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jdk": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "propagate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blockThresholdMs": {
+          "type": "integer"
+        },
+        "poolScope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "endpointsWithBlocking",
+        "blockEvents",
+        "totalBlockEvents",
+        "blockedMs",
+        "blockedMsPerRequestP95",
+        "blockedMsPerRequestP99",
+        "requestsAffected",
+        "starvationEpisodes",
+        "unattributedEvents",
+        "unattributedMs",
+        "parallelism",
+        "poolSize"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "endpointsWithBlocking": {
+          "type": "integer"
+        },
+        "blockEvents": {
+          "type": "integer"
+        },
+        "totalBlockEvents": {
+          "type": "integer"
+        },
+        "blockedMs": {
+          "type": "integer"
+        },
+        "blockedMsPerRequestP95": {
+          "type": "integer"
+        },
+        "blockedMsPerRequestP99": {
+          "type": "integer"
+        },
+        "requestsAffected": {
+          "type": "integer"
+        },
+        "starvationEpisodes": {
+          "type": "integer"
+        },
+        "unattributedEvents": {
+          "type": "integer"
+        },
+        "unattributedMs": {
+          "type": "integer"
+        },
+        "parallelism": {
+          "type": "integer"
+        },
+        "poolSize": {
+          "type": "integer"
+        }
+      }
+    },
+    "endpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "events",
+          "blockedMs",
+          "p95EventMs",
+          "maxRequestMs",
+          "requestsAffected",
+          "stacks"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "events": {
+            "type": "integer"
+          },
+          "blockedMs": {
+            "type": "integer"
+          },
+          "p95EventMs": {
+            "type": "integer"
+          },
+          "maxRequestMs": {
+            "type": "integer"
+          },
+          "requestsAffected": {
+            "type": "integer"
+          },
+          "stacks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "signature",
+                "count",
+                "totalMs",
+                "frames",
+                "framesOmitted"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "signature": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "totalMs": {
+                  "type": "integer"
+                },
+                "frames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "framesOmitted": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "episodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "start",
+          "durationMs",
+          "kind",
+          "peakQueued",
+          "parallelism",
+          "poolSize",
+          "activeAtPeak",
+          "runningAtPeak",
+          "stealDelta",
+          "partial"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "BLOCKED_ALL",
+              "SATURATED"
+            ]
+          },
+          "peakQueued": {
+            "type": "integer"
+          },
+          "parallelism": {
+            "type": "integer"
+          },
+          "poolSize": {
+            "type": "integer"
+          },
+          "activeAtPeak": {
+            "type": "integer"
+          },
+          "runningAtPeak": {
+            "type": "integer"
+          },
+          "stealDelta": {
+            "type": "integer"
+          },
+          "partial": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "unattributed": {
+      "type": "object",
+      "required": [
+        "events",
+        "ms",
+        "reasons",
+        "stacks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "events": {
+          "type": "integer"
+        },
+        "ms": {
+          "type": "integer"
+        },
+        "reasons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "stacks": {
+          "type": "array"
+        }
+      }
+    },
+    "requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "requestId",
+          "traceId",
+          "endpoint",
+          "blockedMs",
+          "events"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blockedMs": {
+            "type": "integer"
+          },
+          "events": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\m2\jdk21-temurin\app.jfr
+gerado em: 2026-12-29T19:36:30.4238142-03:00
+janela: 2026-12-29T19:36:29.381-03:00 .. 2026-12-29T19:36:30.05-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 4
+Thread-time bloqueado ................. 858 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 858 ms / 858 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 1 (BLOCKED_ALL 1, SATURATED 0)
+Nao atribuido ......................... 14 eventos / 1784 ms
+parallelism do commonPool ............. 2 (poolSize 2)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /sleep          4  858 ms  215 ms  858 ms  1  Interpreted.afterSleep(Interpreted.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /sleep
+  4 eventos, 858 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.block(Interpreted.java:41)
+    Interpreted.lambda$work$0(Interpreted.java:29)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+
+STARVATION
+2026-12-29T19:36:29.436-03:00 BLOCKED_ALL duracao=547ms peakQueued=4 parallelism=2 poolSize=2
+
+REQUESTS AFETADOS
+(use --requests para a tabela por request)
+
+NAO ATRIBUIDO
+14 eventos / 1784 ms
+outside-task: 14
+  11 eventos, 1546 ms - Interpreted.afterSleep(Interpreted.java:474)
+  2 eventos, 227 ms - Native.park(Native:-1)
+  1 eventos, 10 ms - Interpreted.emit(Interpreted.java:95)
+
+OBSERVACOES
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

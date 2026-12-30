@@ -20,11 +20,12 @@ import java.security.ProtectionDomain;
 import java.util.Collections;
 
 /**
- * Transformer do M0: só atua em java/util/concurrent/ForkJoinTask.
+ * Transformer: só atua em java/util/concurrent/ForkJoinTask.
  *
- * FIELD vs MAP é decidido por classBeingRedefined == null (sem corrida):
- * - load-time + !forceMap -> campo $cpd$ctx + advice inline em fork()/doExec();
- * - retransformação/attach ou mode=map -> stub MAP sem quebra (no-op no M0).
+ * <p>FIELD vs MAP é decidido por {@code classBeingRedefined == null} (sem corrida):
+ * load-time + !forceMap -> campo {@code $cpd$ctx} + advice inline em
+ * {@code fork()}/{@code doExec()}/{@code reinitialize()}; retransformação/attach
+ * ou {@code mode=map} -> advice MAP (sem campo), contexto no mapa do bootstrap.</p>
  */
 final class CpdTransformer implements ClassFileTransformer {
     private static final String FORK_JOIN_TASK_INTERNAL = "java/util/concurrent/ForkJoinTask";
@@ -80,16 +81,11 @@ final class CpdTransformer implements ClassFileTransformer {
 
     /**
      * Modo FIELD: injeta $cpd$ctx (private transient synthetic) e inlined advice em
-     * fork() e doExec(). Não adiciona métodos. Não instrumenta invoke(),
-     * exec(), reinitialize(), ForkJoinPool nem Stream no M0.
+     * fork(), doExec() e reinitialize(). Não adiciona métodos.
      */
     private byte[] fieldMode(byte[] original) throws Exception {
-        ClassFileLocator locator = new ClassFileLocator.Compound(
-                new ClassFileLocator.Simple(Collections.singletonMap(FORK_JOIN_TASK_NAME, original)),
-                ClassFileLocator.ForClassLoader.ofBootLoader());
-        TypePool typePool = new TypePool.Default.WithLazyResolution(
-                new TypePool.CacheProvider.Simple(), locator, TypePool.Default.ReaderMode.FAST);
-        TypeDescription typeDescription = typePool.describe(FORK_JOIN_TASK_NAME).resolve();
+        ClassFileLocator locator = locatorFor(original);
+        TypeDescription typeDescription = describe(locator);
 
         boolean hasField = false;
         for (FieldDescription.InDefinedShape field : typeDescription.getDeclaredFields()) {
@@ -111,16 +107,41 @@ final class CpdTransformer implements ClassFileTransformer {
                 .visit(Advice.to(FieldAdvice.Fork.class).on(
                         ElementMatchers.named("fork").and(ElementMatchers.takesArguments(0))))
                 .visit(Advice.to(FieldAdvice.Exec.class).on(
-                        ElementMatchers.named("doExec").and(ElementMatchers.takesArguments(0))));
+                        ElementMatchers.named("doExec").and(ElementMatchers.takesArguments(0))))
+                .visit(Advice.to(FieldAdvice.Reinit.class).on(
+                        ElementMatchers.named("reinitialize").and(ElementMatchers.takesArguments(0))));
         return builder.make().getBytes();
     }
 
-    /** Modo MAP do M0: stub que não quebra (schema idêntico ao original). */
-    private byte[] mapMode(byte[] original) {
-        if (cfg.dumpDir() != null) {
-            dump(original);
-        }
-        return null;
+    /**
+     * Modo MAP: advice inline em fork()/doExec()/reinitialize() sem campo nem método
+     * novo; o contexto vive no TaskContextMap do bootstrap (schema idêntico).
+     */
+    private byte[] mapMode(byte[] original) throws Exception {
+        ClassFileLocator locator = locatorFor(original);
+        TypeDescription typeDescription = describe(locator);
+        byte[] transformed = new ByteBuddy().redefine(typeDescription, locator)
+                .visit(Advice.to(MapAdvice.Fork.class).on(
+                        ElementMatchers.named("fork").and(ElementMatchers.takesArguments(0))))
+                .visit(Advice.to(MapAdvice.Exec.class).on(
+                        ElementMatchers.named("doExec").and(ElementMatchers.takesArguments(0))))
+                .visit(Advice.to(MapAdvice.Reinit.class).on(
+                        ElementMatchers.named("reinitialize").and(ElementMatchers.takesArguments(0))))
+                .make().getBytes();
+        dump(transformed);
+        return transformed;
+    }
+
+    private ClassFileLocator locatorFor(byte[] original) {
+        return new ClassFileLocator.Compound(
+                new ClassFileLocator.Simple(Collections.singletonMap(FORK_JOIN_TASK_NAME, original)),
+                ClassFileLocator.ForClassLoader.ofBootLoader());
+    }
+
+    private TypeDescription describe(ClassFileLocator locator) {
+        TypePool typePool = new TypePool.Default.WithLazyResolution(
+                new TypePool.CacheProvider.Simple(), locator, TypePool.Default.ReaderMode.FAST);
+        return typePool.describe(FORK_JOIN_TASK_NAME).resolve();
     }
 
     private void dump(byte[] bytes) {
@@ -137,7 +158,7 @@ final class CpdTransformer implements ClassFileTransformer {
             }
             Files.write(out, bytes);
         } catch (Throwable ignored) {
-            // dump é apenas artefato de teste do M0
+            // dump é apenas artefato de teste
         }
     }
 }

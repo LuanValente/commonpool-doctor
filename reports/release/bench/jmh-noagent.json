@@ -1,0 +1,208 @@
+[
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.cpuStream",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 4086205.594911954,
+            "scoreError" : 326125.29604190215,
+            "scoreConfidence" : [
+                3760080.2988700517,
+                4412330.890953856
+            ],
+            "scorePercentiles" : {
+                "0.0" : 3976934.126984127,
+                "50.0" : 4110681.9672131147,
+                "90.0" : 4198385.950413223,
+                "95.0" : 4198385.950413223,
+                "99.0" : 4198385.950413223,
+                "99.9" : 4198385.950413223,
+                "99.99" : 4198385.950413223,
+                "99.999" : 4198385.950413223,
+                "99.9999" : 4198385.950413223,
+                "100.0" : 4198385.950413223
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    4032554.6184738954,
+                    3976934.126984127,
+                    4110681.9672131147,
+                    4198385.950413223,
+                    4112471.3114754097
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.doExecTrivial",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 0.413899717875245,
+            "scoreError" : 0.048567576376300756,
+            "scoreConfidence" : [
+                0.3653321414989442,
+                0.46246729425154576
+            ],
+            "scorePercentiles" : {
+                "0.0" : 0.3973975154810835,
+                "50.0" : 0.41243023571750687,
+                "90.0" : 0.4326531316025992,
+                "95.0" : 0.4326531316025992,
+                "99.0" : 0.4326531316025992,
+                "99.9" : 0.4326531316025992,
+                "99.99" : 0.4326531316025992,
+                "99.999" : 0.4326531316025992,
+                "99.9999" : 0.4326531316025992,
+                "100.0" : 0.4326531316025992
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    0.4157289133250596,
+                    0.41128879324997597,
+                    0.3973975154810835,
+                    0.4326531316025992,
+                    0.41243023571750687
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.forkChild",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 556.1148637137181,
+            "scoreError" : 169.80983469117183,
+            "scoreConfidence" : [
+                386.3050290225463,
+                725.92469840489
+            ],
+            "scorePercentiles" : {
+                "0.0" : 503.4775246765406,
+                "50.0" : 563.7513053856483,
+                "90.0" : 614.710259999332,
+                "95.0" : 614.710259999332,
+                "99.0" : 614.710259999332,
+                "99.9" : 614.710259999332,
+                "99.99" : 614.710259999332,
+                "99.999" : 614.710259999332,
+                "99.9999" : 614.710259999332,
+                "100.0" : 614.710259999332
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    563.7513053856483,
+                    522.633506346985,
+                    576.0017221600841,
+                    503.4775246765406,
+                    614.710259999332
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.forkRoot",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 8644.93797789506,
+            "scoreError" : 5100.40476786983,
+            "scoreConfidence" : [
+                3544.533210025231,
+                13745.34274576489
+            ],
+            "scorePercentiles" : {
+                "0.0" : 7010.940770883566,
+                "50.0" : 8779.29187068943,
+                "90.0" : 10231.7796782319,
+                "95.0" : 10231.7796782319,
+                "99.0" : 10231.7796782319,
+                "99.9" : 10231.7796782319,
+                "99.99" : 10231.7796782319,
+                "99.999" : 10231.7796782319,
+                "99.9999" : 10231.7796782319,
+                "100.0" : 10231.7796782319
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    7650.56038253839,
+                    7010.940770883566,
+                    9552.117187132024,
+                    8779.29187068943,
+                    10231.7796782319
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    }
+]
+
+

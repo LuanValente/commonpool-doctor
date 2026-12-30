@@ -1,0 +1,66 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\real-world\r2a.jfr
+gerado em: 2026-12-29T20:30:54.6116029-03:00
+janela: 2026-12-29T20:30:46.673-03:00 .. 2026-12-29T20:30:51.371-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=mdc blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 80
+Thread-time bloqueado ................. 12861 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 836 ms / 836 ms
+Requests afetados ..................... 16
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 245 eventos / 33955 ms
+parallelism do commonPool ............. 7 (poolSize 0)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /work           80  12861 ms  167 ms  836 ms  16  Interpreted.afterSleep(Interpreted.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /work
+  80 eventos, 12861 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.lambda$handle$0(Interpreted.java:40)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+req-real-11  GET /work 836 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-8  GET /work 829 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-14  GET /work 829 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-3  GET /work 825 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-7  GET /work 824 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-1  GET /work 809 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-13  GET /work 808 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-16  GET /work 803 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-10  GET /work 802 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-12  GET /work 801 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-9  GET /work 794 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-4  GET /work 790 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-15  GET /work 788 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-5  GET /work 781 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-2  GET /work 775 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-6  GET /work 761 ms 5 eventos Interpreted.afterSleep(Interpreted.java:474)
+
+NAO ATRIBUIDO
+245 eventos / 33955 ms
+outside-task: 245
+  105 eventos, 17155 ms - Native.park(Native:-1)
+  140 eventos, 16799 ms - Interpreted.afterSleep(Interpreted.java:474)
+
+OBSERVACOES
+- 245 eventos fora de tarefa (sem CpDTaskExec cobrindo o intervalo)
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

@@ -1,0 +1,51 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\m2\jdk21-temurin-p1\app.jfr
+gerado em: 2026-12-29T19:36:36.8047433-03:00
+janela: 2026-12-29T19:36:35.619-03:00 .. 2026-12-29T19:36:36.467-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=false detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 3
+Thread-time bloqueado ................. 605 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 605 ms / 605 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 5 eventos / 1011 ms
+parallelism do commonPool ............. 1 (poolSize 1)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /sleep          3  605 ms  201 ms  605 ms  1  Interpreted.afterSleep(Interpreted.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /sleep
+  3 eventos, 605 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.block(Interpreted.java:41)
+    Interpreted.lambda$work$0(Interpreted.java:29)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+
+STARVATION
+sampler desligado (starvation.enabled=false)
+
+REQUESTS AFETADOS
+(use --requests para a tabela por request)
+
+NAO ATRIBUIDO
+5 eventos / 1011 ms
+outside-task: 5
+  5 eventos, 1011 ms - Interpreted.afterSleep(Interpreted.java:474)
+
+OBSERVACOES
+- parallelism=1: commonPool sem workers extras nao paraleliza streams
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

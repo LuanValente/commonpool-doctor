@@ -1,0 +1,48 @@
+commonpool-doctor report
+arquivos: reports\real-world\t9.jfr
+gerado em: 2026-12-29T20:17:57.4506873-03:00
+janela: 2026-12-29T20:17:36.945-03:00 .. 2026-12-29T20:17:37.234-03:00
+agente: version=0.2.0-SNAPSHOT mode=MAP jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 0
+Eventos de bloqueio (>= 10 ms) ........ 0
+Thread-time bloqueado ................. 0 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 0 ms / 0 ms
+Requests afetados ..................... 0
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 72 eventos / 16291 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+(nenhum endpoint com bloqueio atribuido)
+
+TOP STACKS POR ENDPOINT
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+(use --requests para a tabela por request)
+
+NAO ATRIBUIDO
+72 eventos / 16291 ms
+outside-task: 72
+  65 eventos, 16199 ms - Interpreted.afterSleep(Interpreted.java:474)
+  6 eventos, 79 ms - Interpreted.emit(Interpreted.java:95)
+  1 eventos, 12 ms - Interpreted.write(Interpreted.java:103)
+
+OBSERVACOES
+- mode=MAP (attach): atribuicao por intervalo via TaskContextMap
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms
+
+EXPLAIN
+regra: bloqueio atribuido a tarefa da mesma thread que cobre [inicio-1ms, fim+1ms]; vence a mais interna (maior inicio, menor duracao); poolScope=common; threshold efetivo=10 ms (block.threshold=10)
+descartado below-threshold: 0
+descartado no-snapshot: 0
+descartado non-worker-thread: 59
+descartado outside-task: 0
+descartado pool-out-of-scope: 0
+atribuidos: 0

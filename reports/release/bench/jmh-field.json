@@ -1,0 +1,212 @@
+[
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.cpuStream",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+            "-javaagent:C:/Luan/Lib(commonpool-doctor)/agent/target/commonpool-doctor-agent-0.2.0.jar=mode=field,jfr.file=C:/Luan/Lib(commonpool-doctor)/reports/release/bench/field.jfr"
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 3795989.361974643,
+            "scoreError" : 652941.576974234,
+            "scoreConfidence" : [
+                3143047.785000409,
+                4448930.938948877
+            ],
+            "scorePercentiles" : {
+                "0.0" : 3607854.8387096776,
+                "50.0" : 3862324.7148288973,
+                "90.0" : 3986062.151394422,
+                "95.0" : 3986062.151394422,
+                "99.0" : 3986062.151394422,
+                "99.9" : 3986062.151394422,
+                "99.99" : 3986062.151394422,
+                "99.999" : 3986062.151394422,
+                "99.9999" : 3986062.151394422,
+                "100.0" : 3986062.151394422
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    3862324.7148288973,
+                    3986062.151394422,
+                    3607854.8387096776,
+                    3897422.433460076,
+                    3626282.6714801444
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.doExecTrivial",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+            "-javaagent:C:/Luan/Lib(commonpool-doctor)/agent/target/commonpool-doctor-agent-0.2.0.jar=mode=field,jfr.file=C:/Luan/Lib(commonpool-doctor)/reports/release/bench/field.jfr"
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 0.41032368225267285,
+            "scoreError" : 0.042545300847501105,
+            "scoreConfidence" : [
+                0.3677783814051717,
+                0.452868983100174
+            ],
+            "scorePercentiles" : {
+                "0.0" : 0.3954995638910307,
+                "50.0" : 0.41738253669885816,
+                "90.0" : 0.4189990840224018,
+                "95.0" : 0.4189990840224018,
+                "99.0" : 0.4189990840224018,
+                "99.9" : 0.4189990840224018,
+                "99.99" : 0.4189990840224018,
+                "99.999" : 0.4189990840224018,
+                "99.9999" : 0.4189990840224018,
+                "100.0" : 0.4189990840224018
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    0.41738253669885816,
+                    0.4014113007463262,
+                    0.4183259259047472,
+                    0.3954995638910307,
+                    0.4189990840224018
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.forkChild",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+            "-javaagent:C:/Luan/Lib(commonpool-doctor)/agent/target/commonpool-doctor-agent-0.2.0.jar=mode=field,jfr.file=C:/Luan/Lib(commonpool-doctor)/reports/release/bench/field.jfr"
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 859.0275784895206,
+            "scoreError" : 173.0070606686909,
+            "scoreConfidence" : [
+                686.0205178208297,
+                1032.0346391582116
+            ],
+            "scorePercentiles" : {
+                "0.0" : 802.1949490522884,
+                "50.0" : 869.8581156072833,
+                "90.0" : 907.3300169441947,
+                "95.0" : 907.3300169441947,
+                "99.0" : 907.3300169441947,
+                "99.9" : 907.3300169441947,
+                "99.99" : 907.3300169441947,
+                "99.999" : 907.3300169441947,
+                "99.9999" : 907.3300169441947,
+                "100.0" : 907.3300169441947
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    802.1949490522884,
+                    892.4575920599332,
+                    869.8581156072833,
+                    907.3300169441947,
+                    823.2972187839032
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "dev.commonpooldoctor.bench.ForkBench.forkRoot",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.10002-hotspot\\bin\\java.exe",
+        "jvmArgs" : [
+            "-javaagent:C:/Luan/Lib(commonpool-doctor)/agent/target/commonpool-doctor-agent-0.2.0.jar=mode=field,jfr.file=C:/Luan/Lib(commonpool-doctor)/reports/release/bench/field.jfr"
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 8799.890709802996,
+            "scoreError" : 3508.81900026558,
+            "scoreConfidence" : [
+                5291.071709537416,
+                12308.709710068575
+            ],
+            "scorePercentiles" : {
+                "0.0" : 7933.8350330168405,
+                "50.0" : 8790.74604892834,
+                "90.0" : 10223.301098147569,
+                "95.0" : 10223.301098147569,
+                "99.0" : 10223.301098147569,
+                "99.9" : 10223.301098147569,
+                "99.99" : 10223.301098147569,
+                "99.999" : 10223.301098147569,
+                "99.9999" : 10223.301098147569,
+                "100.0" : 10223.301098147569
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    8081.458134352117,
+                    10223.301098147569,
+                    7933.8350330168405,
+                    8970.113234570112,
+                    8790.74604892834
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    }
+]
+
+

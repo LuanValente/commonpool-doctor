@@ -1,0 +1,47 @@
+commonpool-doctor report
+arquivos: reports\m2\jdk21-temurin-big\big2ok.jfr
+gerado em: 2026-12-29T19:48:02.3121737-03:00
+janela: 2026-12-29T19:46:17.498-03:00 .. 2026-12-29T19:46:17.747-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 14
+Thread-time bloqueado ................. 2831 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 2831 ms / 2831 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 0 (BLOCKED_ALL 0, SATURATED 0)
+Nao atribuido ......................... 19 eventos / 1153 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /sleep          14  2831 ms  202 ms  2831 ms  1  Interpreted.afterSleep(Interpreted.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /sleep
+  14 eventos, 2831 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.sleepQuietly(Interpreted.java:226)
+    Interpreted.loop(Interpreted.java:182)
+    Interpreted.run(Interpreted.java:73)
+    Interpreted.runWith(Interpreted.java:1596)
+    Interpreted.run(Interpreted.java:1583)
+
+STARVATION
+nenhum episodio registrado
+
+REQUESTS AFETADOS
+req-m0-001 trace-m0-abc GET /sleep 2831 ms 14 eventos Interpreted.afterSleep(Interpreted.java:474)
+
+NAO ATRIBUIDO
+19 eventos / 1153 ms
+outside-task: 19
+  5 eventos, 947 ms - Interpreted.afterSleep(Interpreted.java:474)
+  7 eventos, 119 ms - Interpreted.emit(Interpreted.java:95)
+  7 eventos, 86 ms - Native.park(Native:-1)
+
+OBSERVACOES
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

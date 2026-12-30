@@ -1,0 +1,1 @@
+arquivo nao e um JFR valido (ou sem eventos JFR): C:\Luan\Lib(commonpool-doctor)\reports\real-world\server2.jfr

@@ -1,0 +1,51 @@
+commonpool-doctor report
+arquivos: reports\m1\jdk17-temurin\app.jfr
+gerado em: 2026-12-29T19:23:23.1433593-03:00
+janela: 2026-12-29T19:22:41.168-03:00 .. 2026-12-29T19:22:41.407-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=17.0.21.1 17.0.21.1+2 propagate=off blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=false detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 7
+Thread-time bloqueado ................. 1415 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 1415 ms / 1415 ms
+Requests afetados ..................... 1
+Episodios de starvation ............... 0
+Nao atribuido ......................... 4 eventos / 234 ms
+parallelism do commonPool ............. 7 (poolSize 7)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /sleep          7  1415 ms  204 ms  1415 ms  1  Native.sleep(Native:-1)
+
+TOP STACKS POR ENDPOINT
+GET /sleep
+  7 eventos, 1415 ms - Native.sleep(Native:-1)
+    Native.sleep(Native:-1)
+    Interpreted.block(Interpreted.java:41)
+    Interpreted.lambda$work$0(Interpreted.java:29)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:204)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:711)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:290)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:373)
+    Interpreted.topLevelExec(Interpreted.java:1182)
+
+STARVATION
+nenhum episodio registrado (sampler a partir do M2)
+
+REQUESTS AFETADOS
+req-m0-001 trace-m0-abc GET /sleep 1415 ms 7 eventos Native.sleep(Native:-1)
+
+NAO ATRIBUIDO
+4 eventos / 234 ms
+outside-task: 4
+  1 eventos, 202 ms - Native.sleep(Native:-1)
+  3 eventos, 32 ms - Interpreted.emit(Interpreted.java:95)
+
+OBSERVACOES
+- propagate=off: sem snapshot na borda, atribuicao depende de MDC/system properties
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms

@@ -1,0 +1,303 @@
+[INFO] Scanning for projects...
+[INFO] Inspecting build with total of 6 modules
+[INFO] Installing Central Publishing features
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] commonpool-doctor                                                  [pom]
+[INFO] commonpool-doctor-bootstrap                                        [jar]
+[INFO] commonpool-doctor-agent                                            [jar]
+[INFO] commonpool-doctor-cli                                              [jar]
+[INFO] commonpool-doctor-demo                                             [jar]
+[INFO] commonpool-doctor-junit                                            [jar]
+[INFO] 
+[INFO] -----------< dev.commonpooldoctor:commonpool-doctor-parent >------------
+[INFO] Building commonpool-doctor 0.2.0                                   [1/6]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ commonpool-doctor-parent ---
+[INFO] 
+[INFO] --- source:3.3.1:jar-no-fork (attach-sources) @ commonpool-doctor-parent ---
+[INFO] 
+[INFO] --- javadoc:3.12.0:jar (attach-javadocs) @ commonpool-doctor-parent ---
+[INFO] Not executing Javadoc as the project is not a Java classpath-capable package
+[INFO] 
+[INFO] --- gpg:3.2.8:sign (sign-artifacts) @ commonpool-doctor-parent ---
+[INFO] 
+[INFO] ----------< dev.commonpooldoctor:commonpool-doctor-bootstrap >----------
+[INFO] Building commonpool-doctor-bootstrap 0.2.0                         [2/6]
+[INFO]   from bootstrap\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ commonpool-doctor-bootstrap ---
+[INFO] Deleting C:\Luan\Lib(commonpool-doctor)\bootstrap\target
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ commonpool-doctor-bootstrap ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\bootstrap\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ commonpool-doctor-bootstrap ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 5 source files with javac [debug release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ commonpool-doctor-bootstrap ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\bootstrap\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ commonpool-doctor-bootstrap ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 2 source files with javac [debug release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.2:test (default-test) @ commonpool-doctor-bootstrap ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running dev.commonpooldoctor.bootstrap.TaskContextMapContentionTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.126 s -- in dev.commonpooldoctor.bootstrap.TaskContextMapContentionTest
+[INFO] Running dev.commonpooldoctor.bootstrap.TaskContextMapTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.264 s -- in dev.commonpooldoctor.bootstrap.TaskContextMapTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jar:3.4.2:jar (default-jar) @ commonpool-doctor-bootstrap ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\bootstrap\target\commonpool-doctor-bootstrap-0.2.0.jar
+[INFO] 
+[INFO] --- source:3.3.1:jar-no-fork (attach-sources) @ commonpool-doctor-bootstrap ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\bootstrap\target\commonpool-doctor-bootstrap-0.2.0-sources.jar
+[INFO] 
+[INFO] --- javadoc:3.12.0:jar (attach-javadocs) @ commonpool-doctor-bootstrap ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\bootstrap\target\commonpool-doctor-bootstrap-0.2.0-javadoc.jar
+[INFO] 
+[INFO] --- gpg:3.2.8:sign (sign-artifacts) @ commonpool-doctor-bootstrap ---
+[INFO] 
+[INFO] ------------< dev.commonpooldoctor:commonpool-doctor-agent >------------
+[INFO] Building commonpool-doctor-agent 0.2.0                             [3/6]
+[INFO]   from agent\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ commonpool-doctor-agent ---
+[INFO] Deleting C:\Luan\Lib(commonpool-doctor)\agent\target
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ commonpool-doctor-agent ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\agent\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ commonpool-doctor-agent ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 14 source files with javac [debug release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ commonpool-doctor-agent ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\agent\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ commonpool-doctor-agent ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 1 source file with javac [debug release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.2:test (default-test) @ commonpool-doctor-agent ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running dev.commonpooldoctor.agent.ConfigTest
+[commonpool-doctor] configuracao invalida ignorada (usando default): mode=banana propagate=banana pool.scope=banana task.eventMode=banana
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.113 s -- in dev.commonpooldoctor.agent.ConfigTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- antrun:3.1.0:run (embed-bootstrap-jar) @ commonpool-doctor-agent ---
+[INFO] Executing tasks
+[INFO]     [mkdir] Created dir: C:\Luan\Lib(commonpool-doctor)\agent\target\classes\META-INF\cpd
+[INFO]      [copy] Copying 1 file to C:\Luan\Lib(commonpool-doctor)\agent\target\classes\META-INF\cpd
+[INFO] Executed tasks
+[INFO] 
+[INFO] --- jar:3.4.2:jar (default-jar) @ commonpool-doctor-agent ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\agent\target\commonpool-doctor-agent-0.2.0.jar
+[INFO] 
+[INFO] --- source:3.3.1:jar-no-fork (attach-sources) @ commonpool-doctor-agent ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\agent\target\commonpool-doctor-agent-0.2.0-sources.jar
+[INFO] 
+[INFO] --- javadoc:3.12.0:jar (attach-javadocs) @ commonpool-doctor-agent ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\agent\target\commonpool-doctor-agent-0.2.0-javadoc.jar
+[INFO] 
+[INFO] --- shade:3.6.2:shade (default) @ commonpool-doctor-agent ---
+[WARNING] byte-buddy-1.17.8.jar, commonpool-doctor-agent-0.2.0.jar define 1 overlapping resource: 
+[WARNING]   - META-INF/MANIFEST.MF
+[WARNING] maven-shade-plugin has detected that some files are
+[WARNING] present in two or more JARs. When this happens, only one
+[WARNING] single version of the file is copied to the uber jar.
+[WARNING] Usually this is not harmful and you can skip these warnings,
+[WARNING] otherwise try to manually exclude artifacts based on
+[WARNING] mvn dependency:tree -Ddetail=true and the above output.
+[WARNING] See https://maven.apache.org/plugins/maven-shade-plugin/
+[INFO] Replacing original artifact with shaded artifact.
+[INFO] 
+[INFO] --- antrun:3.1.0:run (relocate-multi-release) @ commonpool-doctor-agent ---
+[INFO] Executing tasks
+[INFO]     [mkdir] Created dir: C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix
+[INFO]     [unzip] Expanding: C:\Luan\Lib(commonpool-doctor)\agent\target\commonpool-doctor-agent-0.2.0.jar into C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix
+[INFO]      [copy] Copying 1 file to C:\Luan\Lib(commonpool-doctor)\agent\target
+[INFO]    [delete] Deleting: C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix\META-INF\MANIFEST.MF
+[INFO]      [move] Moving 2970 files to C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix\META-INF\versions\9\dev\commonpooldoctor\shaded
+[INFO]    [delete] Deleting directory C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix\META-INF\versions\9\net
+[INFO]      [move] Moving 25 files to C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix\META-INF\versions\24\dev\commonpooldoctor\shaded
+[INFO]    [delete] Deleting directory C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix\META-INF\versions\24\net
+[INFO]    [delete] Deleting: C:\Luan\Lib(commonpool-doctor)\agent\target\commonpool-doctor-agent-0.2.0.jar
+[INFO]       [jar] Building jar: C:\Luan\Lib(commonpool-doctor)\agent\target\commonpool-doctor-agent-0.2.0.jar
+[INFO]    [delete] Deleting directory C:\Luan\Lib(commonpool-doctor)\agent\target\shade-fix
+[INFO]    [delete] Deleting: C:\Luan\Lib(commonpool-doctor)\agent\target\shade-manifest.mf
+[INFO] Executed tasks
+[INFO] 
+[INFO] --- gpg:3.2.8:sign (sign-artifacts) @ commonpool-doctor-agent ---
+[INFO] 
+[INFO] -------------< dev.commonpooldoctor:commonpool-doctor-cli >-------------
+[INFO] Building commonpool-doctor-cli 0.2.0                               [4/6]
+[INFO]   from cli\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ commonpool-doctor-cli ---
+[INFO] Deleting C:\Luan\Lib(commonpool-doctor)\cli\target
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ commonpool-doctor-cli ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ commonpool-doctor-cli ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 2 source files with javac [debug release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ commonpool-doctor-cli ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\cli\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ commonpool-doctor-cli ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 2 source files with javac [debug release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.2:test (default-test) @ commonpool-doctor-cli ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running dev.commonpooldoctor.cli.MainM2Test
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.334 s -- in dev.commonpooldoctor.cli.MainM2Test
+[INFO] Running dev.commonpooldoctor.cli.MainTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.019 s -- in dev.commonpooldoctor.cli.MainTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jar:3.4.2:jar (default-jar) @ commonpool-doctor-cli ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\cli\target\commonpool-doctor-cli-0.2.0.jar
+[INFO] 
+[INFO] --- source:3.3.1:jar-no-fork (attach-sources) @ commonpool-doctor-cli ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\cli\target\commonpool-doctor-cli-0.2.0-sources.jar
+[INFO] 
+[INFO] --- javadoc:3.12.0:jar (attach-javadocs) @ commonpool-doctor-cli ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\cli\target\commonpool-doctor-cli-0.2.0-javadoc.jar
+[INFO] 
+[INFO] --- gpg:3.2.8:sign (sign-artifacts) @ commonpool-doctor-cli ---
+[INFO] 
+[INFO] ------------< dev.commonpooldoctor:commonpool-doctor-demo >-------------
+[INFO] Building commonpool-doctor-demo 0.2.0                              [5/6]
+[INFO]   from demo\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ commonpool-doctor-demo ---
+[INFO] Deleting C:\Luan\Lib(commonpool-doctor)\demo\target
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ commonpool-doctor-demo ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\demo\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ commonpool-doctor-demo ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 6 source files with javac [debug release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ commonpool-doctor-demo ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\demo\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ commonpool-doctor-demo ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.2:test (default-test) @ commonpool-doctor-demo ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] --- jar:3.4.2:jar (default-jar) @ commonpool-doctor-demo ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\demo\target\commonpool-doctor-demo-0.2.0.jar
+[INFO] 
+[INFO] --- source:3.3.1:jar-no-fork (attach-sources) @ commonpool-doctor-demo ---
+[INFO] Skipping source per configuration.
+[INFO] 
+[INFO] --- javadoc:3.12.0:jar (attach-javadocs) @ commonpool-doctor-demo ---
+[INFO] Skipping javadoc generation
+[INFO] 
+[INFO] --- gpg:3.2.8:sign (sign-artifacts) @ commonpool-doctor-demo ---
+[INFO] 
+[INFO] ------------< dev.commonpooldoctor:commonpool-doctor-junit >------------
+[INFO] Building commonpool-doctor-junit 0.2.0                             [6/6]
+[INFO]   from junit\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.2.0:clean (default-clean) @ commonpool-doctor-junit ---
+[INFO] Deleting C:\Luan\Lib(commonpool-doctor)\junit\target
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ commonpool-doctor-junit ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\junit\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:compile (default-compile) @ commonpool-doctor-junit ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 4 source files with javac [debug release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ commonpool-doctor-junit ---
+[INFO] skip non existing resourceDirectory C:\Luan\Lib(commonpool-doctor)\junit\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ commonpool-doctor-junit ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 1 source file with javac [debug release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.5.2:test (default-test) @ commonpool-doctor-junit ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running dev.commonpooldoctor.junit.CommonPoolDoctorExtensionTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.364 s -- in dev.commonpooldoctor.junit.CommonPoolDoctorExtensionTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] --- jar:3.4.2:jar (default-jar) @ commonpool-doctor-junit ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\junit\target\commonpool-doctor-junit-0.2.0.jar
+[INFO] 
+[INFO] --- source:3.3.1:jar-no-fork (attach-sources) @ commonpool-doctor-junit ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\junit\target\commonpool-doctor-junit-0.2.0-sources.jar
+[INFO] 
+[INFO] --- javadoc:3.12.0:jar (attach-javadocs) @ commonpool-doctor-junit ---
+[INFO] Building jar: C:\Luan\Lib(commonpool-doctor)\junit\target\commonpool-doctor-junit-0.2.0-javadoc.jar
+[INFO] 
+[INFO] --- gpg:3.2.8:sign (sign-artifacts) @ commonpool-doctor-junit ---
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for commonpool-doctor 0.2.0:
+[INFO] 
+[INFO] commonpool-doctor .................................. SUCCESS [  2.658 s]
+[INFO] commonpool-doctor-bootstrap ........................ SUCCESS [  8.024 s]
+[INFO] commonpool-doctor-agent ............................ SUCCESS [ 41.761 s]
+[INFO] commonpool-doctor-cli .............................. SUCCESS [  4.988 s]
+[INFO] commonpool-doctor-demo ............................. SUCCESS [  0.403 s]
+[INFO] commonpool-doctor-junit ............................ SUCCESS [  6.512 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  01:05 min
+[INFO] Finished at: 2026-12-30T12:25:37-03:00
+[INFO] ------------------------------------------------------------------------

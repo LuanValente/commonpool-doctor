@@ -8,24 +8,28 @@ import java.lang.invoke.MethodType;
 import java.util.function.Supplier;
 
 /**
- * Captura na borda do request (M0: MDC via reflexão/MethodHandles em org.slf4j.MDC).
+ * Captura na borda do request.
  *
- * <p>Os MethodHandles do provedor são resolvidos aqui, fora do hook (premain/agentmain).
- * No hot path o supplier só invoca handles já resolvidos. Se o provedor não existe,
- * o supplier devolve null (o bridge converte em EMPTY).</p>
+ * <p>Ordem por campo (primeiro não-vazio vence): MDC via {@code org.slf4j.MDC}
+ * (MethodHandles resolvidos fora do hook) -> system properties
+ * {@code commonpool.doctor.capture.<campo>} (fallback sem SLF4J; campo do
+ * snapshot, não do MDC). OTel (doc 05 §6) só quando {@code propagate} inclui
+ * {@code otel}: traceId/spanId de {@code Span.current()}, endpoint dos
+ * atributos configurados e {@code Context.current()} no campo opaco.
+ * Sem nada -> {@code null} (o Bridge converte em {@code EMPTY}).</p>
  */
 final class BoundaryCapture {
     private static final String MDC_CLASS = "org.slf4j.MDC";
     private static final String MDC_RESOURCE = "org/slf4j/MDC.class";
+    private static final String SYS_PREFIX = "commonpool.doctor.capture.";
 
     private BoundaryCapture() {
     }
 
     static Supplier<Object> create(Config cfg) {
         MethodHandle get = resolveMdcGet();
-        if (get == null) {
-            return () -> null;
-        }
+        boolean wantOtel = "otel".equals(cfg.propagate()) || "all".equals(cfg.propagate());
+        OtelHandles otel = wantOtel ? OtelHandles.resolve(cfg) : null;
         final String[] requestIdKeys = cfg.mdcKeys("requestId");
         final String[] traceIdKeys = cfg.mdcKeys("traceId");
         final String[] spanIdKeys = cfg.mdcKeys("spanId");
@@ -34,17 +38,144 @@ final class BoundaryCapture {
         return () -> {
             try {
                 String requestId = firstNonNull(get, requestIdKeys);
+                if (requestId == null) {
+                    requestId = sys(SYS_PREFIX + "requestId");
+                }
                 String traceId = firstNonNull(get, traceIdKeys);
+                if (traceId == null) {
+                    traceId = sys(SYS_PREFIX + "traceId");
+                }
                 String spanId = firstNonNull(get, spanIdKeys);
+                if (spanId == null) {
+                    spanId = sys(SYS_PREFIX + "spanId");
+                }
                 String endpoint = firstNonNull(get, endpointKeys);
-                if (requestId == null && traceId == null && spanId == null && endpoint == null) {
+                if (endpoint == null) {
+                    endpoint = sys(SYS_PREFIX + "endpoint");
+                }
+                Object otelContext = null;
+                if (otel != null) {
+                    try {
+                        if (traceId == null) traceId = otel.traceId();
+                        if (spanId == null) spanId = otel.spanId();
+                        if (endpoint == null) endpoint = otel.endpoint();
+                        if (requestId == null) requestId = traceId;
+                        otelContext = otel.context();
+                    } catch (Throwable ignored) {
+                        otelContext = null;
+                    }
+                }
+                if (requestId == null && traceId == null && spanId == null && endpoint == null && otelContext == null) {
                     return null;
                 }
-                return new TraceSnapshot(requestId, traceId, spanId, endpoint, null);
+                return new TraceSnapshot(requestId, traceId, spanId, endpoint, otelContext);
             } catch (Throwable t) {
                 return null;
             }
         };
+    }
+
+    /** Handles OTel resolvidos uma vez (fora do hook); tudo via reflexão no app loader. */
+    static final class OtelHandles {
+        private final MethodHandle contextCurrent;
+        private final MethodHandle spanCurrent;
+        private final MethodHandle spanContext;
+        private final MethodHandle getTraceId;
+        private final MethodHandle getSpanId;
+        private final MethodHandle isValid;
+        private final MethodHandle spanAttribute;
+        private final String[] endpointAttrs;
+
+        private OtelHandles(MethodHandle cc, MethodHandle sc, MethodHandle sctx,
+                            MethodHandle gt, MethodHandle gs, MethodHandle iv,
+                            MethodHandle sa, String[] ea) {
+            this.contextCurrent = cc; this.spanCurrent = sc; this.spanContext = sctx;
+            this.getTraceId = gt; this.getSpanId = gs; this.isValid = iv;
+            this.spanAttribute = sa; this.endpointAttrs = ea;
+        }
+
+        static OtelHandles resolve(Config cfg) {
+            try {
+                ClassLoader app = ClassLoader.getSystemClassLoader();
+                if (app.getResource("io/opentelemetry/context/Context.class") == null) {
+                    return null;
+                }
+                Class<?> ctx = Class.forName("io.opentelemetry.context.Context", false, app);
+                Class<?> span = Class.forName("io.opentelemetry.api.trace.Span", false, app);
+                Class<?> spanCtx = Class.forName("io.opentelemetry.api.trace.SpanContext", false, app);
+                Class<?> key = Class.forName("io.opentelemetry.api.common.AttributeKey", false, app);
+                MethodHandles.Lookup lk = MethodHandles.publicLookup();
+                MethodHandle cc = lk.findStatic(ctx, "current", MethodType.methodType(ctx));
+                MethodHandle sc = lk.findStatic(span, "current", MethodType.methodType(span));
+                MethodHandle sctx = lk.findVirtual(span, "getSpanContext", MethodType.methodType(spanCtx));
+                MethodHandle gt = lk.findVirtual(spanCtx, "getTraceId", MethodType.methodType(String.class));
+                MethodHandle gs = lk.findVirtual(spanCtx, "getSpanId", MethodType.methodType(String.class));
+                MethodHandle iv = lk.findVirtual(spanCtx, "isValid", MethodType.methodType(boolean.class));
+                MethodHandle sa = lk.findVirtual(span, "getAttribute",
+                        MethodType.methodType(Object.class, key));
+                MethodHandle keyOf = lk.findStatic(key, "stringKey",
+                        MethodType.methodType(key, String.class));
+                OtelHandles h = new OtelHandles(cc, sc, sctx, gt, gs, iv, sa, cfg.otelEndpointAttributes());
+                h.keyOf = keyOf;
+                h.keyClass = key;
+                return h;
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        private MethodHandle keyOf;
+        private Class<?> keyClass;
+
+        private Object spanContextOrNull() throws Throwable {
+            Object span = spanCurrent.invoke();
+            if (span == null) return null;
+            return spanContext.invoke(span);
+        }
+
+        String traceId() throws Throwable {
+            Object sctx = spanContextOrNull();
+            if (sctx == null) return null;
+            if (!(boolean) isValid.invoke(sctx)) return null;
+            Object v = getTraceId.invoke(sctx);
+            return v instanceof String s && !s.isEmpty() ? s : null;
+        }
+
+        String spanId() throws Throwable {
+            Object sctx = spanContextOrNull();
+            if (sctx == null) return null;
+            if (!(boolean) isValid.invoke(sctx)) return null;
+            Object v = getSpanId.invoke(sctx);
+            return v instanceof String s && !s.isEmpty() ? s : null;
+        }
+
+        String endpoint() throws Throwable {
+            Object span = spanCurrent.invoke();
+            if (span == null || keyOf == null) return null;
+            for (String attr : endpointAttrs) {
+                try {
+                    Object key = keyOf.invoke(attr);
+                    Object v = spanAttribute.invoke(span, key);
+                    if (v instanceof String s && !s.isEmpty()) return s;
+                } catch (Throwable ignored) {
+                    // próximo atributo
+                }
+            }
+            return null;
+        }
+
+        Object context() throws Throwable {
+            return contextCurrent.invoke();
+        }
+    }
+
+    private static String sys(String name) {
+        try {
+            String v = System.getProperty(name);
+            return (v == null || v.isEmpty()) ? null : v;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static MethodHandle resolveMdcGet() {
@@ -63,6 +194,9 @@ final class BoundaryCapture {
     }
 
     private static String firstNonNull(MethodHandle get, String[] keys) throws Throwable {
+        if (get == null) {
+            return null;
+        }
         for (String key : keys) {
             if (key == null || key.isEmpty()) {
                 continue;
