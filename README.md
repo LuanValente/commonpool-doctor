@@ -53,7 +53,7 @@ O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do thr
 
 - O campo synthetic private transient Object $cpd$ctx aparece em heap dump (modo FIELD).
 - Modo MAP (attach) nao adiciona campo; usa mapa de contexto em bootstrap.
-- Overhead medido (JMH 1.37, JDK 21 Temurin, 3 warmup + 5 medição × 1 s, 1 fork; `reports/release/bench/`): PENDENTE_BENCH
+- Overhead medido (JMH 1.37, JDK 21 Temurin, 3 warmup + 5 medição × 1 s, 1 fork; `reports/release/bench/`): cpuStream 4,09 ms sem agente / 3,80 ms FIELD / 3,43 ms MAP; forkChild 556 ns sem agente / 859 ns FIELD / 812 ns MAP; forkRoot 8,64 µs sem agente / 8,80 µs FIELD / 14,10 µs MAP. Custo do agente no fork de filho ~250–300 ns; stream CPU-bound dentro do ruído (1 fork, erro de ±5–20%).
 - Sampler de starvation (M2): episodios BLOCKED_ALL/SATURATED no relatório. OTel: captura+propagação via MethodHandle (CTX-10/INS-13 com skip documentado: sem teste ponta a ponta com agente OTel local).
 - `merge` de dumps de JVMs distintas pode falhar (exit 3 com mensagem) por colisão de IDs de tipos JFR (limitação D-12).
 - Attach MAP no meio da carga não atribui tarefas que já estavam em execução no momento do attach.
