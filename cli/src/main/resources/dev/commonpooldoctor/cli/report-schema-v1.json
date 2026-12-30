@@ -113,6 +113,7 @@
       "required": [
         "endpointsWithBlocking",
         "blockEvents",
+        "totalBlockEvents",
         "blockedMs",
         "blockedMsPerRequestP95",
         "blockedMsPerRequestP99",
@@ -129,6 +130,9 @@
           "type": "integer"
         },
         "blockEvents": {
+          "type": "integer"
+        },
+        "totalBlockEvents": {
           "type": "integer"
         },
         "blockedMs": {

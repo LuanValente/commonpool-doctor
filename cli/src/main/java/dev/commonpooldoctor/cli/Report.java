@@ -114,6 +114,7 @@ final class Report {
         long startNanos;
         long endNanos;
         long jfrStartNanos;
+        long jfrEndNanos;
         long durationNanos;
         String requestId;
         String traceId;
@@ -152,6 +153,26 @@ final class Report {
 
         boolean workerThread() {
             return threadName != null && threadName.contains("ForkJoinPool");
+        }
+
+        /** Worker ocioso aguardando trabalho (awaitWork/runWorker): nao e bloqueio de aplicacao. */
+        boolean isIdleWait() {
+            if (frames == null || frames.isEmpty()) {
+                return false;
+            }
+            // So o topo da pilha importa: todo worker tem runWorker embaixo.
+            // Idle = awaitWork nos 3 primeiros frames (park -> parkUntil ->
+            // awaitWork) sem sleep de aplicacao no topo.
+            String top = frames.get(0);
+            if (top.contains("afterSleep") || top.contains("sleep")) {
+                return false;
+            }
+            for (int i = 0; i < Math.min(4, frames.size()); i++) {
+                if (frames.get(i).contains("awaitWork")) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -287,6 +308,10 @@ final class Report {
                 discarded.merge("below-threshold", 1L, Long::sum);
                 continue;
             }
+            if (block.workerThread() && block.isIdleWait()) {
+                discarded.merge("non-worker-thread", 1L, Long::sum);
+                continue;
+            }
             List<Task> threadTasks = byThread.getOrDefault(block.threadId, List.of());
             Task best = null;
             Task bestAnyPool = null;
@@ -296,9 +321,16 @@ final class Report {
                 // tarefa (tolerancia 5 ms) com tolerancia de fim escalonada:
                 // max(5 ms, 25% da duracao do bloco). O desempate innermost continua valendo.
                 long blockDurNanos = Math.max(0L, block.endNanos - block.startNanos);
-                long endTolNanos = Math.max(5_000_000L, blockDurNanos / 4L);
-                boolean covers = (block.startNanos != 0L && t.startNanos <= block.startNanos + 5_000_000L && t.endNanos >= block.endNanos - endTolNanos)
-                        || (t.startMs <= block.startMs + 5 && t.endMs >= block.endMs - Math.max(5L, block.durationMs() / 4L));
+                // Rodada 3 (raiz): o INICIO do bloqueio dentro da tarefa basta.
+                // O fim JFR do bloco ultrapassa o fim registrado da tarefa em ate
+                // ~37 ms sob concorrencia (despertar escalonado + truncamento de
+                // currentTimeMillis); exigir cobertura do fim zerava a atribuicao.
+                // Reconstruir pelo fim JFR do CpDTaskExec tambem falha: o evento e
+                // cometido apos o exit, deslocando o inicio 15-37 ms. Logo: inicio
+                // dentro de [inicioTol, fimTol] no relogio de parede. O desempate
+                // innermost continua escolhendo a tarefa mais interna.
+                boolean startsInside = block.startMs >= t.startMs - 10L && block.startMs <= t.endMs + 10L;
+                boolean covers = startsInside;
                 if (covers) {
                     if (better(t, bestAnyPool)) {
                         bestAnyPool = t;
@@ -426,12 +458,22 @@ final class Report {
         t.endMs = t.startMs + t.durationNanos / 1_000_000L;
         t.startNanos = t.startMs * 1_000_000L;
         try {
-            java.time.Instant taskStart = event.getStartTime();
-            t.jfrStartNanos = taskStart.getEpochSecond() * 1_000_000_000L + taskStart.getNano();
+            // Rodada 3 (raiz): CpDTaskExec e cometido no fim da tarefa; o fim JFR
+            // do evento menos durationNanos reconstroi o inicio no MESMO relogio
+            // dos eventos de bloqueio (JFR), eliminando o truncamento de
+            // currentTimeMillis que gerava overrun de ate 37 ms sob concorrencia.
+            java.time.Instant taskEnd = event.getEndTime();
+            long endNs = taskEnd.getEpochSecond() * 1_000_000_000L + taskEnd.getNano();
+            t.jfrStartNanos = endNs - t.durationNanos;
+            t.jfrEndNanos = endNs;
         } catch (RuntimeException ignored) {
             t.jfrStartNanos = t.startNanos;
+            t.jfrEndNanos = t.endNanos;
         }
         t.endNanos = t.startNanos + t.durationNanos;
+        if (t.jfrEndNanos == 0L) {
+            t.jfrEndNanos = t.endNanos;
+        }
         t.requestId = safeString(event, "requestId");
         t.traceId = safeString(event, "traceId");
         t.spanId = safeString(event, "spanId");
@@ -638,6 +680,8 @@ final class Report {
         sb.append("\nRESUMO\n");
         sb.append("Endpoints com bloqueio no pool ........ ").append(endpoints.size()).append("\n");
         sb.append("Eventos de bloqueio (>= ").append(minMs).append(" ms) ........ ").append(attributedEvents).append("\n");
+        sb.append("Eventos de bloqueio vistos (total) .... ").append(attributedEvents + unattributed.size())
+                .append(" (atribuidos ").append(attributedEvents).append(" + nao atribuidos ").append(unattributed.size()).append(")\n");
         sb.append("Thread-time bloqueado ................. ").append(attributedNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
         sb.append("Bloqueio por request (p95 / p99) ...... ").append(percentile(perRequestMs, 95)).append(" ms / ")
                 .append(percentile(perRequestMs, 99)).append(" ms\n");
@@ -648,7 +692,7 @@ final class Report {
                 .append(unattributedNanos / 1_000_000L).append(" ms\n");
         if (info != null) {
             sb.append("parallelism do commonPool ............. ").append(info.parallelism)
-                    .append(" (poolSize ").append(info.poolSize).append(")\n");
+                    .append(" (poolSize na inicializacao: ").append(info.poolSize).append(")\n");
         }
 
         // 3. Por endpoint
@@ -776,7 +820,7 @@ final class Report {
 
         if (opts.explain) {
             sb.append("\nEXPLAIN\n");
-            sb.append("regra: bloqueio atribuido a tarefa da mesma thread cujo inicio cobre o inicio do bloqueio (tol. 5 ms; fim tol. max(5ms, 25% do bloqueio)); vence a mais interna (maior inicio, menor duracao); poolScope=").append(poolScope)
+            sb.append("regra: bloqueio atribuido a tarefa da mesma thread em que o INICIO do bloqueio cai dentro do intervalo da tarefa (tol. 10 ms em parede; fim do bloco nao exigido); vence a mais interna; worker ocioso em awaitWork/runWorker nao e atribuido; vence a mais interna (maior inicio, menor duracao); poolScope=").append(poolScope)
                     .append("; threshold efetivo=").append(minMs).append(" ms (block.threshold=").append(thresholdMs).append(")\n");
             for (Map.Entry<String, Long> e : discarded.entrySet()) {
                 sb.append("descartado ").append(e.getKey()).append(": ").append(e.getValue()).append("\n");
@@ -889,6 +933,7 @@ final class Report {
         }
         sb.append("  \"summary\": {\"endpointsWithBlocking\": ").append(a.endpoints.size())
                 .append(", \"blockEvents\": ").append(a.attributedEvents)
+                .append(", \"totalBlockEvents\": ").append(a.attributedEvents + a.unattributed.size())
                 .append(", \"blockedMs\": ").append(a.attributedNanos / 1_000_000L)
                 .append(", \"blockedMsPerRequestP95\": ").append(percentile(perRequestMs, 95))
                 .append(", \"blockedMsPerRequestP99\": ").append(percentile(perRequestMs, 99))
@@ -964,7 +1009,25 @@ final class Report {
             first = false;
             sb.append(jsonString(jsonReasonKey(en.getKey()))).append(": ").append(en.getValue());
         }
-        sb.append("}, \"stacks\": []},\n");
+        sb.append("}, \"stacks\": [");
+        java.util.Map<String, long[]> unagg = new java.util.TreeMap<>();
+        for (Block b : a.unattributed) {
+            String sig = b.signature == null ? "<sem stack>" : b.signature;
+            long[] acc = unagg.computeIfAbsent(sig, k -> new long[2]);
+            acc[0]++;
+            acc[1] += b.durationNanos / 1_000_000L;
+        }
+        java.util.List<java.util.Map.Entry<String, long[]>> unaggList = new java.util.ArrayList<>(unagg.entrySet());
+        unaggList.sort((e1, e2) -> Long.compare(e2.getValue()[1], e1.getValue()[1]));
+        for (int i = 0; i < unaggList.size(); i++) {
+            java.util.Map.Entry<String, long[]> e = unaggList.get(i);
+            if (i > 0) sb.append(", ");
+            sb.append("{\"signature\": ").append(jsonString(e.getKey()))
+                    .append(", \"count\": ").append(e.getValue()[0])
+                    .append(", \"durationMs\": ").append(e.getValue()[1])
+                    .append("}");
+        }
+        sb.append("]},\n");
         // requests (always present in JSON; empty unless --requests)
         sb.append("  \"requests\": [");
         if (a.opts.requests) {
