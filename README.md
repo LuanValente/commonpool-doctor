@@ -75,6 +75,7 @@ Dependência: `dev.commonpooldoctor:commonpool-doctor-junit`. O teste falha com 
 - Se voce nao usa commonPool()/parallelStream ou ForkJoinPool no caminho critico.
 - Se precisa de atribuicao exata por thread (use BlockHound/OTel no M2+).
 - Em JVMs muito antigas sem JFR (pre-11) ou com politica que proiba -javaagent/-XX:+EnableDynamicAgentLoading para attach.
+- Attach dinâmico (`agentmain`) emite 4 linhas `WARNING: A Java agent has been loaded dynamically…` do próprio JDK no stderr. Nao é erro do agente. Se o time controla a JVM, use `-XX:+EnableDynamicAgentLoading`; em diagnóstico pontual, aceite o ruído (N6).
 
 ## Modulos
 

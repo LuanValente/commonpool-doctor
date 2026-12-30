@@ -1,0 +1,104 @@
+commonpool-doctor report
+arquivos: C:\Luan\Lib(commonpool-doctor)\reports\real-world\r14.jfr
+gerado em: 2026-12-29T21:00:55.6296679-03:00
+janela: 2026-12-29T21:00:34.332-03:00 .. 2026-12-29T21:00:52.209-03:00
+agente: version=0.2.0-SNAPSHOT mode=FIELD jdk=21.0.13.1 21.0.13.1+2-LTS propagate=mdc blockThresholdMs=10 taskMinDurationMs=10 taskEventMode=sample poolScope=common starvation=true detectMode=jfr
+
+RESUMO
+Endpoints com bloqueio no pool ........ 1
+Eventos de bloqueio (>= 10 ms) ........ 241
+Eventos de bloqueio vistos (total) .... 1223 (atribuidos 241 + nao atribuidos 982)
+Thread-time bloqueado ................. 36611 ms (soma das duracoes)
+Bloqueio por request (p95 / p99) ...... 2326 ms / 2326 ms
+Requests afetados ..................... 16
+Episodios de starvation ............... 14 (BLOCKED_ALL 14, SATURATED 0)
+Nao atribuido ......................... 982 eventos / 80789 ms
+parallelism do commonPool ............. 7 (poolSize na inicializacao: 0)
+
+POR ENDPOINT
+ENDPOINT            EVENTOS  BLOQUEADO  p95/EVENTO  MAX/REQUEST  REQUESTS  TOP STACK
+GET /work           241  36611 ms  155 ms  2326 ms  16  Inlined.afterSleep(Inlined.java:474)
+
+TOP STACKS POR ENDPOINT
+GET /work
+  1 eventos, 11 ms - Interpreted.emit(Interpreted.java:95)
+    Interpreted.emit(Interpreted.java:95)
+    Interpreted.exit(Interpreted.java:84)
+    Interpreted.exit(Interpreted.java:221)
+    Interpreted.doExec(Interpreted.java:395)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+    Interpreted.scan(Interpreted.java:1843)
+    Interpreted.runWorker(Interpreted.java:1808)
+    Interpreted.run(Interpreted.java:188)
+  60 eventos, 9143 ms - Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.afterSleep(Interpreted.java:474)
+    Interpreted.sleep(Interpreted.java:512)
+    Interpreted.lambda$handle$0(Interpreted.java:49)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+  180 eventos, 27456 ms - Inlined.afterSleep(Inlined.java:474)
+    Inlined.afterSleep(Inlined.java:474)
+    JIT compiled.sleep(JIT compiled.java:512)
+    Interpreted.lambda$handle$0(Interpreted.java:49)
+    Interpreted.accept(Interpreted:-1)
+    Interpreted.accept(Interpreted.java:205)
+    Interpreted.forEachRemaining(Interpreted.java:104)
+    Interpreted.forEachRemaining(Interpreted.java:712)
+    Interpreted.copyInto(Interpreted.java:509)
+    Interpreted.compute(Interpreted.java:291)
+    Interpreted.exec(Interpreted.java:754)
+    Interpreted.doExec(Interpreted.java:387)
+    Interpreted.topLevelExec(Interpreted.java:1312)
+
+STARVATION
+2026-12-29T21:00:34.342-03:00 BLOCKED_ALL duracao=353ms peakQueued=2 parallelism=7 poolSize=5
+2026-12-29T21:00:34.735-03:00 BLOCKED_ALL duracao=984ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:35.744-03:00 BLOCKED_ALL duracao=1881ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:37.65-03:00 BLOCKED_ALL duracao=1696ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:40.75-03:00 BLOCKED_ALL duracao=1909ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:42.684-03:00 BLOCKED_ALL duracao=2639ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:46.751-03:00 BLOCKED_ALL duracao=980ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:47.883-03:00 BLOCKED_ALL duracao=865ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:48.775-03:00 BLOCKED_ALL duracao=673ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:49.498-03:00 BLOCKED_ALL duracao=692ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:50.247-03:00 BLOCKED_ALL duracao=670ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:51.05-03:00 BLOCKED_ALL duracao=328ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:51.404-03:00 BLOCKED_ALL duracao=342ms peakQueued=0 parallelism=7 poolSize=5
+2026-12-29T21:00:51.798-03:00 BLOCKED_ALL duracao=618ms peakQueued=0 parallelism=7 poolSize=5
+
+REQUESTS AFETADOS
+req-real-3  GET /work 2326 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-1  GET /work 2311 ms 16 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-2  GET /work 2306 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-9  GET /work 2290 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-14  GET /work 2289 ms 15 eventos Inlined.afterSleep(Inlined.java:474)
+req-real-10  GET /work 2287 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-7  GET /work 2287 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-6  GET /work 2283 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-13  GET /work 2282 ms 15 eventos Inlined.afterSleep(Inlined.java:474)
+req-real-5  GET /work 2282 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-8  GET /work 2280 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-15  GET /work 2279 ms 15 eventos Inlined.afterSleep(Inlined.java:474)
+req-real-16  GET /work 2278 ms 15 eventos Inlined.afterSleep(Inlined.java:474)
+req-real-12  GET /work 2276 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-11  GET /work 2276 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+req-real-4  GET /work 2273 ms 15 eventos Interpreted.afterSleep(Interpreted.java:474)
+
+NAO ATRIBUIDO
+982 eventos / 80789 ms
+outside-task: 982
+  689 eventos, 38414 ms - Inlined.afterSleep(Inlined.java:474)
+  2 eventos, 20159 ms - Native.wait0(Native:-1)
+  196 eventos, 11616 ms - Interpreted.afterSleep(Interpreted.java:474)
+  95 eventos, 10599 ms - Native.park(Native:-1)
+
+OBSERVACOES
+- 982 eventos fora de tarefa (sem CpDTaskExec cobrindo o intervalo)
+- amostragem de CpDTaskExec pode omitir tarefas < 10 ms
