@@ -143,12 +143,15 @@ final class BoundaryCapture {
             try {
                 ClassLoader app = AppClassResolver.find("io/opentelemetry/context/Context.class");
                 if (app == null) {
+                    if (cfg.verbose()) {
+                        System.err.println("[commonpool-doctor] OTel API nao encontrada no app classloader");
+                        System.err.flush();
+                    }
                     return null;
                 }
                 Class<?> ctx = Class.forName("io.opentelemetry.context.Context", false, app);
                 Class<?> span = Class.forName("io.opentelemetry.api.trace.Span", false, app);
                 Class<?> spanCtx = Class.forName("io.opentelemetry.api.trace.SpanContext", false, app);
-                Class<?> key = Class.forName("io.opentelemetry.api.common.AttributeKey", false, app);
                 MethodHandles.Lookup lk = MethodHandles.publicLookup();
                 MethodHandle cc = lk.findStatic(ctx, "current", MethodType.methodType(ctx));
                 MethodHandle sc = lk.findStatic(span, "current", MethodType.methodType(span));
@@ -156,15 +159,29 @@ final class BoundaryCapture {
                 MethodHandle gt = lk.findVirtual(spanCtx, "getTraceId", MethodType.methodType(String.class));
                 MethodHandle gs = lk.findVirtual(spanCtx, "getSpanId", MethodType.methodType(String.class));
                 MethodHandle iv = lk.findVirtual(spanCtx, "isValid", MethodType.methodType(boolean.class));
-                MethodHandle sa = lk.findVirtual(span, "getAttribute",
-                        MethodType.methodType(Object.class, key));
-                MethodHandle keyOf = lk.findStatic(key, "stringKey",
-                        MethodType.methodType(key, String.class));
-                OtelHandles h = new OtelHandles(cc, sc, sctx, gt, gs, iv, sa, cfg.otelEndpointAttributes());
-                h.keyOf = keyOf;
-                h.keyClass = key;
+                // getAttribute(AttributeKey) foi removido na API OTel 1.69+; endpoint por
+                // atributo do span e opcional e nao pode derrubar traceId/spanId/context.
+                MethodHandle sa = null;
+                MethodHandle keyOf = null;
+                try {
+                    Class<?> key = Class.forName("io.opentelemetry.api.common.AttributeKey", false, app);
+                    sa = lk.findVirtual(span, "getAttribute",
+                            MethodType.methodType(Object.class, key));
+                    keyOf = lk.findStatic(key, "stringKey",
+                            MethodType.methodType(key, String.class));
+                } catch (Throwable ignored) {
+                    sa = null;
+                    keyOf = null;
+                }
+                MethodHandle attr = (sa != null && keyOf != null) ? sa : null;
+                OtelHandles h = new OtelHandles(cc, sc, sctx, gt, gs, iv, attr, cfg.otelEndpointAttributes());
+                h.keyOf = (attr != null) ? keyOf : null;
                 return h;
             } catch (Throwable t) {
+                if (cfg.verbose()) {
+                    System.err.println("[commonpool-doctor] OTel handles indisponiveis: " + t);
+                    System.err.flush();
+                }
                 return null;
             }
         }

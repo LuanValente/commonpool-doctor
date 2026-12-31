@@ -3,6 +3,7 @@ package dev.commonpooldoctor.agent;
 import java.io.File;
 import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
+import java.lang.management.ManagementFactory;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -70,7 +71,17 @@ public final class CpdAgent {
         }
 
         // 5. Registra o transformer antes de carregar/retransformar ForkJoinTask.
-        CpdTransformer transformer = new CpdTransformer(cfg);
+        //    Com outro javaagent no comando, o modo auto usa MAP: FIELD adiciona um
+        //    campo a ForkJoinTask (schema), o que impede o OTel e outros agentes de
+        //    adicionarem seus virtual fields via retransformacao.
+        boolean foreignAgent = "auto".equals(cfg.mode()) && hasForeignAgent();
+        if (foreignAgent) {
+            System.err.println("[commonpool-doctor] outro javaagent detectado: modo automatico usando MAP "
+                    + "(sem campo em ForkJoinTask)");
+            System.err.flush();
+        }
+        Config transformCfg = foreignAgent ? cfg.withMode("map") : cfg;
+        CpdTransformer transformer = new CpdTransformer(transformCfg);
         inst.addTransformer(transformer, true);
 
         // 6. Load-time -> FIELD; já carregada -> retransform -> MAP.
@@ -153,6 +164,45 @@ public final class CpdAgent {
                     + " mode.config=" + cfg.get("mode", "auto"));
             System.err.flush();
         }
+    }
+
+    /** True se ha outro -javaagent no comando alem deste. Nunca lanca. */
+    private static boolean hasForeignAgent() {
+        try {
+            String own = null;
+            try {
+                java.security.CodeSource cs = CpdAgent.class.getProtectionDomain().getCodeSource();
+                if (cs != null && cs.getLocation() != null) {
+                    own = new File(cs.getLocation().toURI()).getCanonicalPath();
+                }
+            } catch (Throwable ignored) {
+                // sem caminho proprio: trata qualquer -javaagent extra como estrangeiro
+            }
+            for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+                if (arg == null || !arg.startsWith("-javaagent:")) {
+                    continue;
+                }
+                String spec = arg.substring("-javaagent:".length());
+                int eq = spec.indexOf('=');
+                String jar = (eq >= 0) ? spec.substring(0, eq) : spec;
+                jar = jar.trim();
+                if (jar.length() >= 2 && jar.startsWith("\"") && jar.endsWith("\"")) {
+                    jar = jar.substring(1, jar.length() - 1);
+                }
+                String canon;
+                try {
+                    canon = new File(jar).getCanonicalPath();
+                } catch (Throwable t) {
+                    canon = jar;
+                }
+                if (own == null || !own.equalsIgnoreCase(canon)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // incerto: mantem auto
+        }
+        return false;
     }
 
     private static void appendBootstrap(Instrumentation inst, Config cfg) throws Exception {

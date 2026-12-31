@@ -34,6 +34,16 @@ class ConfigTest {
     }
 
     @Test
+    void withModeKeepsOtherValues() {
+        Config c = cfg("propagate=otel,jfr.file=x.jfr");
+        Config map = c.withMode("map");
+        assertTrue(map.isForceMap());
+        assertEquals("otel", map.propagate());
+        assertEquals("x.jfr", map.jfrFile());
+        assertEquals("auto", c.mode());
+    }
+
+    @Test
     void agentArgsBeatSystemPropertiesBeatDefaults() {
         Properties sys = new Properties();
         sys.setProperty("commonpool.doctor.block.threshold", "25ms");

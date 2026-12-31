@@ -115,6 +115,13 @@ final class Config {
         return "field".equals(mode());
     }
 
+    /** Cópia com mode sobrescrito (usado para auto-MAP quando há outro javaagent). */
+    Config withMode(String newMode) {
+        Map<String, String> copy = new HashMap<>(values);
+        copy.put("mode", newMode);
+        return new Config(copy);
+    }
+
     boolean verbose() {
         return Boolean.parseBoolean(get("verbose", "false"));
     }
