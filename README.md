@@ -13,7 +13,7 @@ java -javaagent:commonpool-doctor-agent-0.2.0.jar=jfr.file=target/app.jfr -jar s
 java -jar commonpool-doctor-cli-0.2.0.jar report target/app.jfr
 ```
 
-Artefatos publicados no Maven Central (`dev.commonpooldoctor`):
+Artefatos publicados no Maven Central (`io.github.luanvalente:<artefato>:0.2.0`):
 
 | Artefato | Uso |
 |---|---|
@@ -87,7 +87,7 @@ class MeuTeste {
 }
 ```
 
-Dependência: `dev.commonpooldoctor:commonpool-doctor-junit:0.2.0`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
+Dependência: `io.github.luanvalente:commonpool-doctor-junit:0.2.0`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
 
 ## Quando NAO usar
 

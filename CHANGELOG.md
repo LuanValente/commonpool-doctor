@@ -21,6 +21,14 @@ M2: operação da CLI (gate/JSON/merge), starvation, propagação de contexto, M
 - Dump periódico legível após kill abrupto; aviso único para configuração inválida; observação de attach dinâmico no README (N6).
 - README documenta o aviso do JDK para attach dinâmico (`-XX:+EnableDynamicAgentLoading`).
 
+### Publicado no Maven Central
+- `io.github.luanvalente:commonpool-doctor-parent:0.2.0` (POM pai)
+- `io.github.luanvalente:commonpool-doctor-bootstrap:0.2.0`
+- `io.github.luanvalente:commonpool-doctor-agent:0.2.0`
+- `io.github.luanvalente:commonpool-doctor-cli:0.2.0`
+- `io.github.luanvalente:commonpool-doctor-junit:0.2.0`
+- `commonpool-doctor-demo` não é publicado (fixture de validação, excluído por `excludeArtifacts`).
+
 ### Overhead medido (release)
 JMH 1.37, JDK 21 Temurin, 3 warmup + 5 iterações de 1 s, 1 fork (`reports/release/bench/`):
 

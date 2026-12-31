@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
 
   <!-- groupId congelado no M1 (decisão D-2 em DECISOES.md). -->
-  <groupId>dev.commonpooldoctor</groupId>
+  <groupId>io.github.luanvalente</groupId>
   <artifactId>commonpool-doctor-parent</artifactId>
   <version>0.3.0-SNAPSHOT</version>
   <packaging>pom</packaging>
@@ -62,7 +62,7 @@
   <dependencyManagement>
     <dependencies>
       <dependency>
-        <groupId>dev.commonpooldoctor</groupId>
+        <groupId>io.github.luanvalente</groupId>
         <artifactId>commonpool-doctor-bootstrap</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -78,7 +78,7 @@
         <scope>test</scope>
             </dependency>
       <dependency>
-        <groupId>dev.commonpooldoctor</groupId>
+        <groupId>io.github.luanvalente</groupId>
         <artifactId>commonpool-doctor-junit</artifactId>
         <version>${project.version}</version>
       </dependency>
