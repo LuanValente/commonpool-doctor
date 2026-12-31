@@ -25,6 +25,7 @@ final class TaskListenerImpl implements TaskListener {
     private final ForkJoinPool common = ForkJoinPool.commonPool();
     private final ThreadLocal<Frames> frames = new ThreadLocal<>();
     private final ThreadLocal<CpDTaskExec> event = new ThreadLocal<>();
+    private final ThreadLocal<CpDTaskStart> startEvent = new ThreadLocal<>();
 
     static final class Frames {
         long[] startMs = new long[INITIAL_FRAMES];
@@ -55,10 +56,12 @@ final class TaskListenerImpl implements TaskListener {
                     grow(f);
                 }
                 int i = f.depth;
-                f.startMs[i] = System.currentTimeMillis();
+                long nowMs = System.currentTimeMillis();
+                f.startMs[i] = nowMs;
                 f.startNanos[i] = System.nanoTime();
                 f.ctx[i] = ctx;
                 f.depth = i + 1;
+                emitStart(task, ctx, nowMs);
             }
         } catch (Throwable ignored) {
             // nunca propaga
@@ -79,10 +82,52 @@ final class TaskListenerImpl implements TaskListener {
             long durNs = System.nanoTime() - f.startNanos[i];
             Object ctx = f.ctx[i];
             f.ctx[i] = null;
-            boolean emit = "all".equals(mode) || durNs >= minDurationNanos;
+            // Com CpDTaskStart habilitado, emite CpDTaskExec para TODA tarefa: o pareamento
+            // start<->exec identifica com exatidao as tarefas ainda em andamento (sem exec).
+            boolean emit = "all".equals(mode) || durNs >= minDurationNanos || startEnabled();
             if (emit) {
                 emit(task, ctx, f.startMs[i], durNs);
             }
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
+    }
+
+    private boolean startEnabled() {
+        try {
+            CpDTaskStart s = startEvent.get();
+            return s != null && s.isEnabled();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Emite CpDTaskStart no enter; nunca propaga. */
+    private void emitStart(Object task, Object ctx, long startMs) {
+        try {
+            CpDTaskStart s = startEvent.get();
+            if (s == null) {
+                s = new CpDTaskStart();
+                startEvent.set(s);
+            }
+            if (!s.isEnabled()) {
+                return;
+            }
+            s.taskClass = (task == null) ? "<unknown>" : task.getClass().getName();
+            s.poolKind = poolKind(task);
+            s.startEpochMillis = startMs;
+            if (ctx instanceof TraceSnapshot snap) {
+                s.requestId = snap.requestId();
+                s.traceId = snap.traceId();
+                s.spanId = snap.spanId();
+                s.endpoint = snap.endpoint();
+            } else {
+                s.requestId = null;
+                s.traceId = null;
+                s.spanId = null;
+                s.endpoint = null;
+            }
+            s.commit();
         } catch (Throwable ignored) {
             // nunca propaga
         }

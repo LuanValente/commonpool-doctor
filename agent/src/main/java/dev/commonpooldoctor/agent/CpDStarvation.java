@@ -46,4 +46,19 @@ final class CpDStarvation extends Event {
 
     @Description("true = emitido no meio do episódio (maxEventInterval)")
     boolean partial;
+
+    @Description("Total de amostras do episódio")
+    int samples;
+
+    @Description("Amostras em que >= required workers distintos do commonPool estavam bloqueados (não ociosos)")
+    int blockedSamples;
+
+    @Description("Pico de workers distintos do commonPool bloqueados (não ociosos) numa amostra")
+    int blockedThreadCount;
+
+    @Description("Mínimo de workers bloqueados exigido para confirmar o episódio")
+    int requiredBlockedWorkers;
+
+    @Description("Assinaturas distintas de pilha de workers bloqueados, uma por linha no formato worker|frames (máx 5, 320 chars)")
+    String blockedStacks;
 }

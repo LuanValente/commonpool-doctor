@@ -25,6 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class StarvationSampler implements Runnable {
     private static final int KIND_BLOCKED_ALL = 0;
     private static final int KIND_SATURATED = 1;
+    private static final int MAX_STACKS = 5;
+    private static final int MAX_STACK_FRAMES = 6;
+    private static final int MAX_STACK_CHARS = 320;
 
     private final Config cfg;
     private final AtomicBoolean running = new AtomicBoolean(true);
@@ -106,6 +109,11 @@ final class StarvationSampler implements Runnable {
         int falseStreak = 0;
         long lastTrueAt = 0L;
         boolean everQueued = false;
+        // Amostras do episodio: pico de workers bloqueados e assinaturas distintas.
+        java.util.Set<String> episodeStacks = new java.util.LinkedHashSet<>();
+        int peakBlockedThreads = 0;
+        int sampleCount = 0;
+        int blockedSampleCount = 0;
 
         while (running.get()) {
             int parallelism = 0;
@@ -164,6 +172,10 @@ final class StarvationSampler implements Runnable {
                     peakPoolSize = poolSize;
                     activeAtPeak = active;
                     runningAtPeak = runningNow;
+                    episodeStacks.clear();
+                    peakBlockedThreads = 0;
+                    sampleCount = 0;
+                    blockedSampleCount = 0;
                 } else if (sampleKind != kind) {
                     // N1: não fecha/reabre; mantém o episódio e promove o kind
                     // ao mais severo observado na janela (BLOCKED_ALL > SATURATED).
@@ -180,10 +192,20 @@ final class StarvationSampler implements Runnable {
                     activeAtPeak = Math.max(activeAtPeak, active);
                     runningAtPeak = Math.max(runningAtPeak, runningNow);
                 }
+                int required = requiredBlockedWorkers(parallelism);
+                int blockedNow = captureBlocked(episodeStacks);
+                sampleCount++;
+                if (required > 0 && blockedNow >= required) {
+                    blockedSampleCount++;
+                }
+                if (blockedNow > peakBlockedThreads) {
+                    peakBlockedThreads = blockedNow;
+                }
                 if (kind >= 0 && now - lastPartialAt >= maxEventInterval
                         && now - episodeStart >= minDuration) {
                     emit(episodeStart, now, kind, peakQueued, parallelism, peakPoolSize,
-                            activeAtPeak, runningAtPeak, steal - stealAtStart, true, minDuration);
+                            activeAtPeak, runningAtPeak, steal - stealAtStart, true, minDuration,
+                            sampleCount, blockedSampleCount, peakBlockedThreads, required, episodeStacks);
                     lastPartialAt = now;
                 }
             } else if (kind >= 0) {
@@ -195,7 +217,9 @@ final class StarvationSampler implements Runnable {
                 boolean stale = (now - lastTrueAt) > Math.max(8L * interval, 300L);
                 if (falseStreak >= 8 || stale) {
                     emit(episodeStart, now, kind, peakQueued, parallelism, peakPoolSize,
-                            activeAtPeak, runningAtPeak, steal - stealAtStart, false, minDuration);
+                            activeAtPeak, runningAtPeak, steal - stealAtStart, false, minDuration,
+                            sampleCount, blockedSampleCount, peakBlockedThreads,
+                            requiredBlockedWorkers(parallelism), episodeStacks);
                     kind = -1;
                     everQueued = false;
                     episodeStart = 0L;
@@ -207,9 +231,12 @@ final class StarvationSampler implements Runnable {
         // shutdown com episódio aberto: emite o que houver (se durar o mínimo)
         if (kind >= 0) {
             try {
+                int p = pool.getParallelism();
                 emit(episodeStart, System.currentTimeMillis(), kind, peakQueued,
-                        pool.getParallelism(), peakPoolSize, activeAtPeak, runningAtPeak,
-                        pool.getStealCount() - stealAtStart, false, minDuration);
+                        p, peakPoolSize, activeAtPeak, runningAtPeak,
+                        pool.getStealCount() - stealAtStart, false, minDuration,
+                        sampleCount, blockedSampleCount, peakBlockedThreads,
+                        requiredBlockedWorkers(p), episodeStacks);
             } catch (Throwable ignored) {
                 // nunca propaga
             }
@@ -218,7 +245,9 @@ final class StarvationSampler implements Runnable {
 
     private void emit(long start, long end, int kind, int peakQueued, int parallelism,
                       int peakPoolSize, int activeAtPeak, int runningAtPeak,
-                      long stealDelta, boolean partial, long minDuration) {
+                      long stealDelta, boolean partial, long minDuration,
+                      int samples, int blockedSamples, int blockedThreads,
+                      int requiredWorkers, java.util.Set<String> stacks) {
         try {
             long duration = Math.max(0L, end - start);
             if (duration < minDuration) {
@@ -238,10 +267,150 @@ final class StarvationSampler implements Runnable {
             event.runningAtPeak = runningAtPeak;
             event.stealDelta = Math.max(0L, stealDelta);
             event.partial = partial;
+            event.samples = samples;
+            event.blockedSamples = blockedSamples;
+            event.blockedThreadCount = blockedThreads;
+            event.requiredBlockedWorkers = requiredWorkers;
+            event.blockedStacks = joinStacks(stacks);
             event.commit();
         } catch (Throwable ignored) {
             // nunca propaga
         }
+    }
+
+    private static String joinStacks(java.util.Set<String> stacks) {
+        if (stacks == null || stacks.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (String s : stacks) {
+            if (s == null || s.isEmpty()) {
+                continue;
+            }
+            if (n > 0) {
+                sb.append('\n');
+            }
+            sb.append(s);
+            if (++n >= MAX_STACKS) {
+                break;
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Limiar do CLI (max(1, min(p-1, ceil(2p/3))) para p >= 2; 0 para p <= 1). */
+    static int requiredBlockedWorkers(int parallelism) {
+        if (parallelism <= 1) {
+            return 0;
+        }
+        int twoThirdsCeil = (2 * parallelism + 2) / 3;
+        return Math.max(1, Math.min(parallelism - 1, twoThirdsCeil));
+    }
+
+    /**
+     * Captura, numa amostra de episodio ativo, quantos workers do commonPool
+     * estrito estao bloqueados (WAITING/TIMED_WAITING/BLOCKED, fora de awaitWork)
+     * e ate MAX_STACKS assinaturas distintas no formato {@code worker|frames}.
+     * Nunca lanca; custo so durante episodios ativos.
+     */
+    static int captureBlocked(java.util.Set<String> stacks) {
+        try {
+            java.util.Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
+            int blocked = 0;
+            for (java.util.Map.Entry<Thread, StackTraceElement[]> en : all.entrySet()) {
+                Thread t = en.getKey();
+                String name;
+                try {
+                    name = t.getName();
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (!isCommonWorkerName(name)) {
+                    continue;
+                }
+                Thread.State state = t.getState();
+                if (state != Thread.State.WAITING && state != Thread.State.TIMED_WAITING
+                        && state != Thread.State.BLOCKED) {
+                    continue;
+                }
+                StackTraceElement[] trace = en.getValue();
+                if (trace == null || trace.length == 0 || isIdleStack(trace)) {
+                    continue;
+                }
+                blocked++;
+                if (stacks != null && stacks.size() < MAX_STACKS) {
+                    stacks.add(name + "|" + signature(trace));
+                }
+            }
+            return blocked;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static boolean isCommonWorkerName(String name) {
+        if (name == null || !name.startsWith("ForkJoinPool.commonPool-worker-")) {
+            return false;
+        }
+        String suffix = name.substring("ForkJoinPool.commonPool-worker-".length());
+        if (suffix.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < suffix.length(); i++) {
+            if (!Character.isDigit(suffix.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isIdleStack(StackTraceElement[] trace) {
+        String top = trace[0].getMethodName();
+        if (top.contains("sleep")) {
+            return false;
+        }
+        for (int i = 0; i < Math.min(4, trace.length); i++) {
+            if (trace[i].getMethodName().contains("awaitWork")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Top frames significativos: pula runWorker/awaitWork/Thread.run; trunca em MAX_STACK_CHARS. */
+    private static String signature(StackTraceElement[] trace) {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (StackTraceElement f : trace) {
+            String cls = f.getClassName();
+            if (cls == null) {
+                continue;
+            }
+            if (cls.startsWith("java.util.concurrent.ForkJoinPool")
+                    || cls.startsWith("java.util.concurrent.ForkJoinWorkerThread")) {
+                continue;
+            }
+            if ("java.lang.Thread".equals(cls) && "run".equals(f.getMethodName())) {
+                continue;
+            }
+            if (n > 0) {
+                sb.append(" <- ");
+            }
+            sb.append(cls).append('.').append(f.getMethodName());
+            if (f.getLineNumber() >= 0) {
+                sb.append(':').append(f.getLineNumber());
+            }
+            if (++n >= MAX_STACK_FRAMES) {
+                break;
+            }
+        }
+        if (n == 0) {
+            StackTraceElement f = trace[0];
+            sb.append(f.getClassName()).append('.').append(f.getMethodName());
+        }
+        String s = sb.toString();
+        return s.length() > MAX_STACK_CHARS ? s.substring(0, MAX_STACK_CHARS) : s;
     }
 
     private void sleepQuietly(long millis) {
