@@ -339,3 +339,65 @@ real; portanto o critério "vence JMC + thread dump em algo mensurável" fica **
 apenas parcialmente**: vitória clara em endpoint/quantificação/automação contra o
 recording e os dumps, sem alegação de vitória em tempo humano nem contra a análise
 automática do JMC (não executada).
+
+
+## Fase 6 - recalibração do starvation com confirmação por eventos
+
+**Decisão D-22 (candidato vs confirmado).** O sampler do agente não vê eventos JFR em
+tempo de execução e a invariante só permite transformar `ForkJoinTask`; ele continua
+emitindo o episódio como **candidato**. A confirmação é feita pelo CLI sobre os eventos
+de bloqueio JFR já gravados: um episódio só é **confirmado** quando pelo menos
+`parallelism - 1` workers distintos do `ForkJoinPool.commonPool` (com `parallelism >= 2`)
+têm evento de bloqueio não ocioso (`awaitWork` excluído) cujo intervalo se sobrepõe à
+janela do episódio. Eventos de qualquer camada contam (L1, L2 ou não atribuído): a
+confirmação olha o fato de o worker estar bloqueado, não a atribuição. Candidato
+continua visível no texto/JSON, mas não conta como confirmado. O gate não mudou:
+`blockedEvents` continua L1+L2, internos do agente ficam fora e starvation não entra no
+gate.
+
+**JSON aditivo (schemaVersion continua `1`):** `summary.starvationConfirmed`,
+`summary.starvationCandidates`; em cada item de `episodes`: `confirmed` (boolean),
+`blockedWorkers` (inteiro), `requiredBlockedWorkers` (inteiro).
+`report-schema-v1.json` atualizado; todos os relatórios validam (`SCHEMA_VALID`).
+`--explain` (já existente) agora também imprime a regra de starvation e uma linha por
+episódio com a classificação e os workers bloqueados. Exemplos de texto:
+`Episodios de starvation ... 1 (BLOCKED_ALL 0, SATURATED 1; confirmados 1, candidatos 0)`
+e `... workersBloqueados=7/6 confirmado` / `... candidato (nao confirmado)`.
+
+### Reanálise dos recordings da Fase 5 (mesmos `agent.jfr`)
+
+| caso | cenário | episódio (kind do sampler) | workers bloqueados / mínimo | status | gate |
+|---|---|---|---|---|---|
+| case-01 | j-jenkins | BLOCKED_ALL 32874 ms | 7/6 | confirmado | FAIL 49 |
+| case-02 | d-cpu | SATURATED 8745 ms peakQueued=0 | 0/6 | candidato | PASS 0 |
+| case-03 | b-socket | SATURATED 8751 ms peakQueued=0 | 7/6 | confirmado | FAIL 56 |
+| case-04 | e-idle | - | - | - | PASS 0 |
+| case-05 | a-ratelimit | BLOCKED_ALL 32855 ms | 7/6 | confirmado | FAIL 48 |
+| case-06 | c-lock | BLOCKED_ALL 30814 ms | 7/6 | confirmado | FAIL 7 |
+
+O falso positivo de CPU (case-02) deixa de ser episódio confirmado (vira candidato, ainda
+visível); o caso de socket (case-03), que antes parecia SATURATED sem sentido, agora fica
+confirmado com 7/6 workers bloqueados. O campo `kind` continua sendo o rótulo bruto do
+sampler (não é reescrito); a evidência de todos os workers presos aparece em
+`blockedWorkers`/`requiredBlockedWorkers` e no texto (`workersBloqueados=7/6`).
+
+### Execução viva de verificação
+
+`p6-socket-short` (`-Kind socket -N 14 -BlockMs 1000`, artefato ignorado): `APP_EXIT=0`,
+`GATE_EXIT=1`, `SCHEMA_VALID`, 19 eventos L1, 1 episódio SATURATED candidato
+(`blockedWorkers=5`, `required=6`, porque só 5 dos 7 workers estavam bloqueados na
+janela - abaixo do limiar `parallelism-1`). Mostra o limite honesto da regra: bloqueio
+parcial forte (5/7) fica como candidato.
+
+### Regressões preservadas
+
+- Testes `agent` + `cli` passam (17 testes no CLI, incluindo o novo
+  `StarvationConfirmationTest` com casos sintéticos confirmado/candidato).
+- Fixtures antigos: `reports/m2/jdk21-temurin-attach/app.jfr` = 7 L1, 0 L2, 47 internos,
+  1 request; `reports/real-world/stress-map3.jfr` = 80 L1, 0 L2, 318 internos,
+  16 requests (6 episódios do sampler ficam candidatos com 5/6 workers, abaixo do limiar
+  `parallelism-1`); `reports/m1/jdk21-temurin/app.jfr` = 7 L1, 0 L2, 6 internos.
+- Gate inalterado nos casos da Fase 5: case-01 FAIL (49), case-02 PASS (0),
+  case-03 FAIL (56), case-04 PASS (0), case-05 FAIL (48), case-06 FAIL (7).
+- Controle CPU-only (d-cpu/case-02) segue PASS com 0 eventos L1/L2 e agora apenas como
+  candidato de starvation (0/6 workers bloqueados).
