@@ -50,7 +50,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Report experimental JDK limitation
         if: matrix.experimental
-        run: echo "JDK ${{ matrix.java }} (${{ matrix.distribution }}) e experimental: falha nao bloqueia o merge; ver log do job."
+        run: |
+          echo "JDK ${{ matrix.java }} (${{ matrix.distribution }}) e experimental: falha nao bloqueia o merge; ver log do job."
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
