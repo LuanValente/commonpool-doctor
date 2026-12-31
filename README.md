@@ -4,7 +4,7 @@
 
 Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
 
-Status: M2 (v0.2.0) — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation, propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
+Status: develop (0.3.0-SNAPSHOT, não publicado; última release: 0.2.0) — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation com evidência por amostras (D-33/D-37), propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
 
 > **Aviso (0.2.0):** a versão 0.2.0 publicada no Maven Central tem uma corrida no shutdown do JFR (`setDumpOnExit(true)` em `JfrRecorder`, ativo com `jfr.dumpPeriod > 0`, padrão 1m): em alguns encerramentos o `agent.jfr` sai com 0 bytes (`Missing chunkfile when writing recording`). A correção (D-28, remove `setDumpOnExit`) está em `develop` e no branch de patch `hotfix/0.2.1`, ainda não publicados. Enquanto isso, com 0.2.0 use `jfr.dumpPeriod=0` ou aguarde 0.2.1/0.3.0.
 

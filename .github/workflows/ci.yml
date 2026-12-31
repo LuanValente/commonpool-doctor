@@ -24,6 +24,30 @@ jobs:
       - name: Build and validate M0
         run: bash scripts/run-m0.sh "$JAVA_HOME" ci-linux
 
+  starvation-integration:
+    name: Starvation integration (JDK 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run starvation integration (5 scenarios)
+        run: bash scripts/verify-starvation-integration.sh "$JAVA_HOME"
+      - name: Upload starvation integration artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: starvation-integration-jdk21
+          path: /tmp/cpd-starvation-integration
+          if-no-files-found: ignore
+          retention-days: 7
+
   verify:
     name: Verify (JDK ${{ matrix.java }})
     runs-on: ubuntu-latest

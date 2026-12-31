@@ -252,14 +252,14 @@ final class ReportClassificationTest {
             runTask("ForkJoinPool.commonPool-worker-2", "demo.NoCtx", false, () -> sleepQuiet(60));
             // worker no escopo sem tarefa (unattributed/outside-task)
             runOn("ForkJoinPool.commonPool-worker-3", () -> sleepQuiet(60));
-            // abaixo do limite
-            runOn("ForkJoinPool.commonPool-worker-4", () -> sleepQuiet(15));
+            // abaixo do limite (margem folgada: no Windows sleep(5) ~15 ms, bem abaixo de 40)
+            runOn("ForkJoinPool.commonPool-worker-4", () -> sleepQuiet(5));
             // non-worker (fora do escopo)
             runOn("http-nio-8080-exec-1", () -> sleepQuiet(60));
             r.stop();
         }
         Report.Options opts = new Report.Options();
-        opts.minBlockedMs = 25;
+        opts.minBlockedMs = 40;
         Report.Result res = Report.analyze(List.of(out), opts);
         assertEquals(0, res.exitCode);
         Report.Analysis a = res.analysis;
@@ -283,7 +283,7 @@ final class ReportClassificationTest {
         long expectedTotal = a.attributedEvents + a.taskEvents + a.agentInternalEvents + a.unattributed.size();
 
         StringBuilder json = new StringBuilder();
-        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--min-blocked-ms", "25", "--format", "json"},
+        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--min-blocked-ms", "40", "--format", "json"},
                 json, new StringBuilder()));
         String j = json.toString();
         assertTrue(j.contains("\"totalBlockEvents\": " + expectedTotal), j);

@@ -513,8 +513,14 @@
           "blockedThreadCount": {
             "type": "integer"
           },
+          "jfrSimultaneousWorkers": {
+            "type": "integer"
+          },
+          "jfrSimultaneousMs": {
+            "type": "integer"
+          },
           "confirmationSource": {
-            "enum": ["sampler", "jfr-overlap", "none"]
+            "enum": ["sampler", "jfr-overlap", "jfr-simultaneous", "none"]
           },
           "requestContext": {
             "enum": ["present", "none"]

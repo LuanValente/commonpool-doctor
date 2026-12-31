@@ -113,14 +113,11 @@ class TaskListenerImplTest {
         assertEquals(2, StarvationSampler.requiredBlockedWorkers(3));
         assertEquals(5, StarvationSampler.requiredBlockedWorkers(7));
         assertEquals(1_431_655_765, StarvationSampler.requiredBlockedWorkers(Integer.MAX_VALUE));
-        Thread worker = new Thread(() -> {
-            try {
-                Thread.sleep(400);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-        }, "ForkJoinPool.commonPool-worker-1");
-        worker.start();
+        // Worker real do commonPool (identidade por ForkJoinWorkerThread, nao por nome).
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ForkJoinPool.commonPool().execute(
+                () -> dev.commonpooldoctor.testapp.Blocker.sleepLoop(stop, done));
         try {
             long deadline = System.currentTimeMillis() + 2000L;
             int blocked = 0;
@@ -134,11 +131,11 @@ class TaskListenerImplTest {
                 Thread.sleep(10L);
             }
             assertTrue(blocked >= 1, "worker dormindo deve contar como bloqueado");
-            assertTrue(stacks.stream().anyMatch(s -> s.startsWith("ForkJoinPool.commonPool-worker-1|")
+            assertTrue(stacks.stream().anyMatch(s -> s.startsWith("ForkJoinPool.commonPool-worker-")
                     && s.contains("Thread.sleep")), stacks.toString());
         } finally {
-            worker.interrupt();
-            worker.join(1000L);
+            stop.set(true);
+            done.await(2, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 }

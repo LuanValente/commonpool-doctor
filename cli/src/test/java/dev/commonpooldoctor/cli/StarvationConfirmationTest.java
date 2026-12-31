@@ -489,6 +489,26 @@ final class StarvationConfirmationTest {
     }
 
     @Test
+    void samplerThresholdBoundaryIsEightyPercent() {
+        assertTrue(Report.samplerSustained(4, 5));
+        assertTrue(Report.samplerSustained(400, 500));
+        assertTrue(Report.samplerSustained(8, 10));
+        assertTrue(Report.samplerSustained(281, 281));
+        assertFalse(Report.samplerSustained(399, 500));
+        assertFalse(Report.samplerSustained(79, 100));
+        assertFalse(Report.samplerSustained(7, 10));
+        // Forma do run1 (200/281 = 71,2%): abaixo do limiar; 281/281 e limite superior
+        // hipotetico (se todas as ~81 amostras nao bloqueadas fossem I/O nativo), nao medicao.
+        assertFalse(Report.samplerSustained(200, 281));
+        assertFalse(Report.samplerSustained(0, 0));
+        assertFalse(Report.samplerSustained(-1, 10));
+        assertFalse(Report.samplerSustained(10, -1));
+        // Funcao pura: mais amostras bloqueadas do que amostras nunca confirma.
+        assertFalse(Report.samplerSustained(6, 5));
+        assertFalse(Report.samplerSustained(1, 0));
+    }
+
+    @Test
     void parseSigFrameAcceptsNegativeNativeLine() {
         // "java.lang.Thread.sleep:-2": metodo sleep, linha -2 (nativo), sem ":-2" no nome do metodo.
         Report.TopFrame f = Report.parseSigFrame("java.lang.Thread.sleep:-2");
@@ -524,5 +544,101 @@ final class StarvationConfirmationTest {
         assertEquals(0, Main.run(new String[] {"report", jfr.toString()}, text, new StringBuilder()));
         assertTrue(text.toString().contains("candidato (nao confirmado)"), text.toString());
         assertTrue(text.toString().contains("candidatos 1"), text.toString());
+    }
+
+    /** Episodio com samples 70% (sampler nao confirma) e 3 workers dormindo (simultaneos ou em sequencia). */
+    private static Path recordSamplerLowRatio(Path dir, boolean simultaneous, long sleepMs) throws Exception {
+        Path out = dir.resolve("sampler-jfr-sim-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            long startMs = System.currentTimeMillis();
+            Runnable sleep = () -> {
+                try {
+                    Thread.sleep(sleepMs);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            };
+            if (simultaneous) {
+                Thread[] workers = new Thread[3];
+                for (int i = 0; i < workers.length; i++) {
+                    workers[i] = new Thread(sleep, "ForkJoinPool.commonPool-worker-" + (i + 1));
+                    workers[i].start();
+                }
+                for (Thread w : workers) {
+                    w.join();
+                }
+            } else {
+                for (int i = 0; i < 3; i++) {
+                    Thread w = new Thread(sleep, "ForkJoinPool.commonPool-worker-" + (i + 1));
+                    w.start();
+                    w.join();
+                }
+            }
+            CpDStarvationEvent ev = new CpDStarvationEvent();
+            ev.startEpochMillis = startMs;
+            ev.durationMillis = 1000;
+            ev.kind = 1;
+            ev.parallelism = 4;
+            ev.poolSize = 4;
+            ev.activeAtPeak = 3;
+            ev.samples = 10;
+            ev.blockedSamples = 7; // 70% < 80% -> sampler nao confirma
+            ev.blockedThreadCount = 3;
+            ev.requiredBlockedWorkers = 3;
+            ev.blockedStacks = "";
+            ev.commit();
+            Thread.sleep(30);
+            r.stop();
+        }
+        return out;
+    }
+
+    @Test
+    void jfrSimultaneousConfirmsWhenSamplerRatioFails(@TempDir Path dir) throws Exception {
+        Path jfr = recordSamplerLowRatio(dir, true, 700);
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--format", "json", "--explain"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 1"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"jfr-simultaneous\""), j);
+        assertTrue(j.contains("\"blockedWorkers\": 3"), j);
+        assertTrue(j.contains("\"jfrSimultaneousWorkers\": 3"), j);
+
+        StringBuilder gate = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString()}, gate, new StringBuilder());
+        assertEquals(1, gateCode);
+        assertTrue(gate.toString().contains("FAIL  starvationConfirmed: 1"), gate.toString());
+        assertTrue(gate.toString().contains("fonte jfr-simultaneous"), gate.toString());
+    }
+
+    @Test
+    void jfrShortSimultaneousOverlapDoesNotConfirm(@TempDir Path dir) throws Exception {
+        Path jfr = recordSamplerLowRatio(dir, true, 120);
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
+        assertTrue(j.contains("\"confirmed\": false"), j);
+        assertTrue(j.contains("\"blockedWorkers\": 3"), j);
+        assertTrue(j.contains("\"jfrSimultaneousWorkers\": 3"), j);
+    }
+
+    @Test
+    void jfrDistinctButNotSimultaneousWorkersDoNotConfirm(@TempDir Path dir) throws Exception {
+        Path jfr = recordSamplerLowRatio(dir, false, 120);
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
+        assertTrue(j.contains("\"blockedWorkers\": 3"), j);
+        assertTrue(j.contains("\"jfrSimultaneousWorkers\": 1"), j);
+        assertTrue(j.contains("\"jfrSimultaneousMs\": 0"), j);
     }
 }

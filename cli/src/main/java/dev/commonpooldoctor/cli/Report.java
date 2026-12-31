@@ -133,9 +133,13 @@ final class Report {
         int blockedSamples;
         /** Pico de workers distintos do commonPool bloqueados (nao ociosos) numa amostra. */
         int blockedThreadCount;
+        /** Pico de workers distintos SIMULTANEAMENTE bloqueados por eventos JFR reais (calculado pelo CLI). */
+        int jfrSimultaneousWorkers;
+        /** Maior trecho continuo (ms) com >= requiredBlockedWorkers simultaneamente bloqueados por eventos JFR reais. */
+        long jfrSimultaneousMs;
         /** Assinaturas de pilha capturadas pelo sampler (linhas worker|frames). */
         String blockedStacks;
-        /** Fonte da confirmacao: "sampler", "jfr-overlap" ou "none". */
+        /** Fonte da confirmacao: "sampler", "jfr-overlap", "jfr-simultaneous" ou "none". */
         String confirmationSource = "none";
         /** Contexto de request nos bloqueios sobrepostos: "present" ou "none". */
         String requestContext = "none";
@@ -1707,7 +1711,7 @@ final class Report {
                     .append(" eventos / ").append(agentInternalIdleNanos / 1_000_000L).append(" ms; contencao real: ")
                     .append(agentInternalContentionEvents).append(" eventos / ").append(agentInternalContentionNanos / 1_000_000L)
                     .append(" ms); bloqueios nivel 2 sao agrupados por assinatura do topFrame e mostram o 2o frame da aplicacao como chamado por\n");
-            sb.append("starvation: episodio do sampler e candidato; com amostras do sampler (samples > 0) so fica confirmado quando o pico de workers distintos do commonPool bloqueados (WAITING/TIMED_WAITING/BLOCKED, fora de awaitWork) atinge >= max(1, min(parallelism-1, ceil(2*parallelism/3))) e >= 80% das amostras tem >= esse minimo (fonte sampler); sem amostras (agente antigo/fixture) usa sobreposicao de eventos de bloqueio JFR reais (nao ociosos) de >= requiredBlockedWorkers workers (fonte jfr-overlap); eventos de qualquer camada contam; blocos sinteticos so sao gerados para episodio confirmado com fonte sampler e worker com tarefa parcial sem qualquer bloco JFR real sobreposto; eventos malformados (negativos/blockedSamples > samples) sao normalizados e nunca confirmam; blockedWorkers = workers distintos com bloco JFR real; workersBloqueados/blockedRatio usam o pico do sampler (blockedThreadCount) quando fonte sampler, senao blockedWorkers; candidato fica visivel no JSON e no texto, mas nao e confirmado; por padrao starvationConfirmed=0 derruba o gate (use --allow-starvation para optar por nao falhar); sem contexto de request e exposto explicitamente (requestContext) e nunca inventa request/endpoint\n");
+            sb.append("starvation: episodio do sampler e candidato; com amostras do sampler (samples > 0) so fica confirmado pelo sampler quando o pico de workers distintos do commonPool bloqueados (WAITING/TIMED_WAITING/BLOCKED, fora de awaitWork, ou RUNNABLE em I/O nativo bloqueante como socket/arquivo) atinge >= max(1, min(parallelism-1, ceil(2*parallelism/3))) e >= 80% das amostras tem >= esse minimo (fonte sampler); se as amostras nao confirmam, vale a rede de seguranca por eventos JFR reais (nao ociosos, nao sinteticos) com >= requiredBlockedWorkers workers do commonPool SIMULTANEAMENTE bloqueados em um trecho continuo >= 500 ms (= minDuration padrao do sampler; exige simultaneidade, nao apenas workers distintos ao longo do episodio) (fonte jfr-simultaneous); sem amostras (agente antigo/fixture) usa sobreposicao de eventos de bloqueio JFR reais (nao ociosos) de >= requiredBlockedWorkers workers (fonte jfr-overlap); eventos de qualquer camada contam; blocos sinteticos so sao gerados para episodio confirmado com fonte sampler e worker com tarefa parcial sem qualquer bloco JFR real sobreposto; eventos malformados (negativos/blockedSamples > samples) sao normalizados e nunca confirmam; blockedWorkers = workers distintos com bloco JFR real; workersBloqueados/blockedRatio usam o pico do sampler (blockedThreadCount) quando fonte sampler, senao blockedWorkers; candidato fica visivel no JSON e no texto, mas nao e confirmado; por padrao starvationConfirmed=0 derruba o gate (use --allow-starvation para optar por nao falhar); sem contexto de request e exposto explicitamente (requestContext) e nunca inventa request/endpoint\n");
             for (StarvationEpisode ep : episodes) {
                 sb.append("episodio ").append(kindName(ep.kind)).append(" em ").append(formatEpochMs(ep.startMs))
                         .append(" (").append(ep.durationMs).append(" ms): ")
@@ -1719,6 +1723,8 @@ final class Report {
                         .append(", parallelism ").append(ep.parallelism)
                         .append(", samples ").append(ep.blockedSamples).append("/").append(ep.samples)
                         .append(", pico ").append(ep.blockedThreadCount)
+                        .append(", jfrSimultaneos ").append(ep.jfrSimultaneousWorkers)
+                        .append(" (maior trecho ").append(ep.jfrSimultaneousMs).append(" ms)")
                         .append(", fonte ").append(ep.confirmationSource)
                         .append(", requestContext ").append(ep.requestContext).append(")\n");
             }
@@ -1798,14 +1804,17 @@ final class Report {
     }
 
     /**
-     * Confirmacao do episodio (D-33/D-34): com amostras do sampler, exige >= 80% das
-     * amostras com bloqueio sustentado e pico >= requiredBlockedWorkers (fonte sampler,
-     * sem fallback JFR). Sem amostras (agente antigo), exige eventos de bloqueio JFR
-     * reais (nao ociosos) de >= requiredBlockedWorkers workers distintos do commonPool
-     * sobrepostos a janela do episodio (fonte jfr-overlap). Blocos sinteticos nunca
-     * participam da confirmacao. Eventos de qualquer camada contam no fallback (nivel 1,
-     * nivel 2 ou nao atribuido): a confirmacao olha o fato de o worker estar bloqueado,
-     * nao a atribuicao. Nunca altera gate nem buckets.
+     * Confirmacao do episodio (D-33/D-34/D-38): com amostras do sampler, confirma pela
+     * fonte sampler quando ha >= 80% das amostras com bloqueio sustentado e pico >=
+     * requiredBlockedWorkers. Se as amostras nao confirmam, rede de seguranca (D-38):
+     * confirma pela fonte jfr-simultaneous quando eventos JFR reais (nao ociosos, nao
+     * sinteticos) mostram >= requiredBlockedWorkers workers do commonPool bloqueados
+     * simultaneamente por um trecho continuo >= JFR_SIMULTANEOUS_MIN_MS. Sem amostras
+     * (agente antigo/fixture), mantem a regra legada de sobreposicao de eventos JFR
+     * reais de >= requiredBlockedWorkers workers distintos ao longo do episodio (fonte
+     * jfr-overlap). Blocos sinteticos nunca participam da confirmacao. Eventos de
+     * qualquer camada contam (nivel 1, nivel 2 ou nao atribuido): a confirmacao olha o
+     * fato de o worker estar bloqueado, nao a atribuicao. Nunca altera buckets.
      */
     static void confirmEpisodes(List<StarvationEpisode> episodes, List<Block> blocks, AgentInfo info) {
         confirmEpisodes(episodes, blocks, info, null);
@@ -1846,13 +1855,27 @@ final class Report {
                 }
             }
             e.blockedWorkers = workers.size();
+            long[] sim = jfrSimultaneous(epStartNanos, epEndNanos, blocks, required);
+            e.jfrSimultaneousWorkers = (int) sim[0];
+            e.jfrSimultaneousMs = sim[1] / 1_000_000L;
             if (e.samples > 0) {
-                // Confirmacao sustentada pelo sampler: >= 80% das amostras com >= required
-                // workers bloqueados e pico >= required. Sem fallback JFR quando ha amostras.
-                boolean sustained = (long) e.blockedSamples * 5L >= (long) e.samples * 4L;
+                // Confirmacao sustentada pelo sampler (D-33/D-37): >= 80% das amostras com
+                // >= required workers bloqueados (inclui I/O nativo em RUNNABLE) e pico >= required.
+                boolean sustained = samplerSustained(e.blockedSamples, e.samples);
                 boolean enough = required > 0 && e.blockedThreadCount >= required;
                 e.confirmed = sustained && enough;
                 e.confirmationSource = e.confirmed ? "sampler" : "none";
+                if (!e.confirmed && required > 0 && sim[1] >= JFR_SIMULTANEOUS_MIN_MS * 1_000_000L) {
+                    // Rede de seguranca (D-38): ha amostras, mas a razao ficou < 80% (export
+                    // cedo, fase sem bloqueio, frame nativo fora da allow-list). Confirma se
+                    // eventos JFR reais provam >= required workers do commonPool bloqueados
+                    // AO MESMO TEMPO por um trecho continuo >= minDuration padrao. Exigir
+                    // simultaneidade (nao apenas workers distintos ao longo do episodio, que e
+                    // a regra legada de samples == 0) evita trocar falso negativo por falso
+                    // positivo. Blocos sinteticos nao participam.
+                    e.confirmed = true;
+                    e.confirmationSource = "jfr-simultaneous";
+                }
             } else {
                 // Fallback para agente antigo/sem amostras: sobreposicao de eventos JFR.
                 e.confirmed = required > 0 && e.blockedWorkers >= required;
@@ -1861,6 +1884,82 @@ final class Report {
             e.blockedRatio = e.effectiveBlockedRatio(parallelism);
             e.requestContext = episodeHasRequestContext(e, blocks, tasks) ? "present" : "none";
         }
+    }
+
+    /**
+     * Mede, nos blocos JFR reais (nao ociosos, nao sinteticos) de workers do commonPool
+     * recortados para a janela do episodio: [0] pico de workers distintos bloqueados ao
+     * mesmo tempo; [1] maior trecho continuo (ns) em que >= required ficam simultaneamente
+     * bloqueados. Intervalos do mesmo worker sao unidos antes da varredura (eventos
+     * aninhados/duplicados da mesma thread nao contam em dobro). Fim processado antes de
+     * inicio no mesmo instante; uma queda de zero duracao nao quebra o trecho continuo.
+     */
+    static long[] jfrSimultaneous(long epStartNanos, long epEndNanos, List<Block> blocks, int required) {
+        long[] out = new long[] {0L, 0L};
+        if (required <= 0 || blocks == null || epEndNanos <= epStartNanos) {
+            return out;
+        }
+        java.util.Map<String, java.util.List<long[]>> byWorker = new java.util.HashMap<>();
+        for (Block b : blocks) {
+            if (!isCommonWorker(b) || b.isIdleWait() || b.syntheticSampler) {
+                continue;
+            }
+            long s = Math.max(b.startNanos, epStartNanos);
+            long en = Math.min(Math.max(b.startNanos, b.endNanos), epEndNanos);
+            if (en <= s) {
+                continue;
+            }
+            byWorker.computeIfAbsent(b.threadName, k -> new java.util.ArrayList<>()).add(new long[] {s, en});
+        }
+        if (byWorker.isEmpty()) {
+            return out;
+        }
+        List<long[]> points = new ArrayList<>();
+        for (java.util.List<long[]> iv : byWorker.values()) {
+            iv.sort((a, b) -> a[0] != b[0] ? Long.compare(a[0], b[0]) : Long.compare(a[1], b[1]));
+            long curS = iv.get(0)[0];
+            long curE = iv.get(0)[1];
+            for (int i = 1; i < iv.size(); i++) {
+                long[] x = iv.get(i);
+                if (x[0] <= curE) {
+                    if (x[1] > curE) {
+                        curE = x[1];
+                    }
+                } else {
+                    points.add(new long[] {curS, 1});
+                    points.add(new long[] {curE, -1});
+                    curS = x[0];
+                    curE = x[1];
+                }
+            }
+            points.add(new long[] {curS, 1});
+            points.add(new long[] {curE, -1});
+        }
+        points.sort((a, b) -> a[0] != b[0] ? Long.compare(a[0], b[0]) : Long.compare(a[1], b[1]));
+        int cur = 0;
+        long prev = epStartNanos;
+        long stretchStart = -1L;
+        for (long[] p : points) {
+            long t = p[0];
+            if (t > prev) {
+                if (cur > out[0]) {
+                    out[0] = cur;
+                }
+                if (cur >= required) {
+                    if (stretchStart < 0) {
+                        stretchStart = prev;
+                    }
+                    if (t - stretchStart > out[1]) {
+                        out[1] = t - stretchStart;
+                    }
+                } else {
+                    stretchStart = -1L;
+                }
+                prev = t;
+            }
+            cur += (int) p[1];
+        }
+        return out;
     }
 
     /** Ha bloqueio nao ocioso de worker do commonPool sobreposto ao episodio com contexto de request? */
@@ -1919,6 +2018,27 @@ final class Report {
                 set.add(line.trim());
             }
         }
+    }
+
+    /**
+     * Duracao minima (ms) de bloqueio simultaneo observado no JFR para a confirmacao
+     * secundaria (D-38): espelha o minDuration padrao do sampler (2 x starvation.interval
+     * de 250 ms = 500 ms). Nao e um novo limiar de razao: o minimo de workers continua
+     * sendo requiredBlockedWorkers; so se aplica quando ha amostras e o sampler nao confirmou.
+     */
+    static final long JFR_SIMULTANEOUS_MIN_MS = 500L;
+
+    /**
+     * Limiar de confirmacao por amostras: >= 80% das amostras do episodio com
+     * bloqueio sustentado. Constante unica (evita copias divergentes); a validacao
+     * de fronteira (4/5 confirma, 399/500 nao) fica em StarvationConfirmationTest.
+     * Valores negativos ou blockedSamples > samples nunca confirmam.
+     */
+    static boolean samplerSustained(int blockedSamples, int samples) {
+        if (samples <= 0 || blockedSamples < 0 || blockedSamples > samples) {
+            return false;
+        }
+        return (long) blockedSamples * 5L >= (long) samples * 4L;
     }
 
     /**
@@ -2153,6 +2273,8 @@ final class Report {
                     .append(", \"samples\": ").append(e.samples)
                     .append(", \"blockedSamples\": ").append(e.blockedSamples)
                     .append(", \"blockedThreadCount\": ").append(e.blockedThreadCount)
+                    .append(", \"jfrSimultaneousWorkers\": ").append(e.jfrSimultaneousWorkers)
+                    .append(", \"jfrSimultaneousMs\": ").append(e.jfrSimultaneousMs)
                     .append(", \"confirmationSource\": ").append(jsonString(e.confirmationSource))
                     .append(", \"requestContext\": ").append(jsonString(e.requestContext))
                     .append(", \"blockedStacks\": [");
