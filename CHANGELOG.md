@@ -2,6 +2,16 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e SemVer enquanto `0.y.z`.
 
+## [Não publicado] — develop (0.3.0-SNAPSHOT)
+
+> **Aviso sobre 0.2.0:** a versão 0.2.0 publicada no Maven Central tem a corrida de shutdown do JFR (D-28): com `jfr.dumpPeriod > 0` (padrão 1m), `setDumpOnExit(true)` disputa com o hook de parada e o `agent.jfr` pode sair com 0 bytes (`Missing chunkfile when writing recording`). A correção está em `develop` e no patch `hotfix/0.2.1` (não publicado; aguardando decisão de release).
+
+### Corrigido
+- Agente: corrida de shutdown do JFR (D-28, `setDumpOnExit` removido).
+- CLI: contenção interna do agente (ex.: `TaskListenerImpl.emit` na thread chamadora do help-join) vai ao bucket AGENT-INTERNAL e fica fora do gate (D-29); nível 2 agrupado por assinatura de bloqueio com `callerFrame` (D-15/D-17); `primitiveFrame` preserva o bloqueio real (D-23).
+- Starvation: confirmação por eventos com limiar calibrado e `blockedRatio` (D-22/D-25); help-join grava `CpDTaskExec` na thread chamadora (D-24); gate fail-safe com `task.eventMode=off` e clamp de `task.minDuration` (D-27).
+- CI: job `Verify (JDK 17/21/25/26)` roda `./mvnw -B verify` e valida o JSON contra `report-schema-v1.json` (D-30).
+
 ## [0.2.0] — 2026-12-30
 
 M2: operação da CLI (gate/JSON/merge), starvation, propagação de contexto, MAP maduro, extensão JUnit e build de publicação no Maven Central.
