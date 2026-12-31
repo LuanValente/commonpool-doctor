@@ -20,6 +20,8 @@ Prefixo `CpD`, categoria `commonpooldoctor`. Nomes de campo em camelCase; **não
 
 Thread do evento (`eventThread`): a thread que executou o `doExec` (worker). O consumo no CLI: `event.getThread().getJavaName()/getId()`.
 
+Nota D-24: o listener não filtra worker — o bridge chama `enter`/`exit` para toda tarefa rastreada, inclusive help-join/invoke direto no caller, que sai com `poolKind=0` (o CLI decide o escopo pelo nome da thread do evento de bloqueio). Com `CpDTaskStart` habilitado, `CpDTaskExec` é emitido para toda tarefa rastreada (mesmo em `sample`/abaixo de `task.minDuration`), para o pareamento exato start↔exec.
+
 #### 1.1.1 `CpDTaskStart` — início de execução de uma tarefa em worker (aditivo, D-33)
 
 Emitido no `enter` do `doExec` (pelo mesmo listener), com os campos de identificação/snapshot do `CpDTaskExec` — sem duração:
@@ -51,8 +53,10 @@ Emitido no `enter` do `doExec` (pelo mesmo listener), com os campos de identific
 | `samples` | int | amostras do sampler durante o episódio (aditivo, D-33) |
 | `blockedSamples` | int | amostras com pelo menos `requiredBlockedWorkers` workers distintos bloqueados |
 | `blockedThreadCount` | int | pico de workers distintos do commonPool bloqueados (`WAITING`/`TIMED_WAITING`/`BLOCKED`, fora de `awaitWork`) |
-| `requiredBlockedWorkers` | int | `max(1, min(parallelism-1, ceil(2*parallelism/3)))` |
+| `requiredBlockedWorkers` | int | `max(1, min(parallelism-1, ceil(2*parallelism/3)))` (aritmética `long`); valor emitido é informativo — o CLI recalcula o mínimo a partir de `parallelism` e ignora o do evento |
 | `blockedStacks` | String | até 5 linhas `worker|frame <- frame <- ...` (assinatura: até 6 frames/320 chars, sem frames de infraestrutura do pool); vazio se nenhuma amostra bloqueada. Separado por `\n` (JFR não suporta campos `String[]`) |
+
+Contadores malformados (negativos ou `blockedSamples > samples`) são normalizados pelo CLI (0/clamp), nunca confirmam (fonte `none`, `blockedWorkers=0`, `ratio=0`, `requestContext=none`) e contaminam episódios parciais fundidos via flag `malformed`.
 
 ### 1.3 `CpDAgentInfo` — emitido uma vez no start (e uma vez no shutdown)
 
@@ -152,10 +156,10 @@ commonpool-doctor version
    GET /catalog               8      609 ms       96 ms        609ms        6  CatalogDao.load (CatalogDao.java:141)
    ```
 4. **Top stacks por endpoint** (N): contagem, ms totais, frames (`classe.metodo(arquivo:linha)`, 12 primeiros; frames JDK/reflexão no meio são colapsados em `...`; `--no-stacks` omite).
-5. **Episódios de starvation:** início (hora local ISO), duração, tipo, pico de fila, parallelism/poolSize, `partial`, `workersBloqueados=blockedThreadCount/requiredBlockedWorkers (razao blockedRatio)`, `samples=blockedSamples/samples pico=blockedThreadCount fonte=confirmationSource`, `confirmado`/`candidato` e `sem-contexto-de-request` quando confirmado sem contexto; endpoints envolvidos + blockedMs e **"primeiro bloqueio do episódio"** quando houver (o que abriu o buraco: endpoint, requestId, stack, duração).
+5. **Episódios de starvation:** início (hora local ISO), duração, tipo, pico de fila, parallelism/poolSize, `partial`, `workersBloqueados=workersEfetivos/requiredBlockedWorkers (razao blockedRatio)` — **workers efetivos** = pico de workers bloqueados do sampler (`blockedThreadCount`) quando `confirmationSource=sampler`, senão `blockedWorkers` (workers JFR reais distintos); `blockedRatio` usa os efetivos; `samples=blockedSamples/samples pico=blockedThreadCount fonte=confirmationSource`, `confirmado`/`candidato` e `sem-contexto-de-request` quando confirmado sem contexto; endpoints envolvidos + blockedMs e **"primeiro bloqueio do episódio"** quando houver (o que abriu o buraco: endpoint, requestId, stack, duração).
 6. **Requests afetados** (`--requests`): requestId, traceId, endpoint, blockedMs, nº eventos, primeiro stack (1 linha).
-7. **Não atribuído:** eventos de worker do escopo fora de tarefa ou em tarefa sem snapshot: total, ms, top stacks; e a razão agregada (`fora-de-tarefa: 2`, `sem-snapshot: 1`). Bloqueios em threads não-worker do pool não entram aqui (ficam em `discarded["non-worker-thread"]`).
-8. **Observações:** avisos automáticos — `mode=MAP (attach)*; `task.eventMode=all*`; `parallelism=1`; `propagate=off`; `sem CpDAgentInfo (dump sem agente)`; `amostragem de CpDTaskExec pode omitir tarefas < X ms`; eventos internos do agente; eventos sem contexto (`<sem-contexto>`); tarefas parciais (`N tarefa(s) em andamento no fim da gravacao (CpDTaskStart sem CpDTaskExec) tratada(s) como parcial(is) ate o fim da gravacao`); bloqueios sem contexto de request (total/ms, `nao inventa request e nao conta em requestsAffected`). `--explain` imprime as regras de atribuição, a regra de confirmação (sampler ≥ 80% das amostras + workers mínimos; fallback JFR só sem amostras) e o motivo de cada descarte.
+7. **Não atribuído:** eventos de worker do escopo fora de tarefa: total, ms, top stacks e a razão agregada (`fora-de-tarefa`); `unattributedEvents == discarded.outsideTask`. Tarefa sem snapshot **não** vira não atribuído: vira nível 2 (`<sem-contexto>`), com endpoint `<sem-contexto>`, tarefa+stack e confiança média; por isso `discarded.noSnapshot` é reservado e sempre `0`. Bloqueios em threads não-worker do pool não entram aqui (ficam em `discarded["non-worker-thread"]`).
+8. **Observações:** avisos automáticos — `mode=MAP (attach)*; `task.eventMode=all*`; `parallelism=1`; `propagate=off`; `sem CpDAgentInfo (dump sem agente)`; eventos internos do agente; eventos sem contexto (`<sem-contexto>`); tarefas parciais (`N tarefa(s) em andamento no fim da gravacao (CpDTaskStart sem CpDTaskExec) tratada(s) como parcial(is) ate o fim da gravacao`); bloqueios sem contexto de request (total/ms, `nao inventa request e nao conta em requestsAffected`). Os avisos de amostragem de `CpDTaskExec` (`amostragem de CpDTaskExec pode omitir tarefas < X ms`, `task.minDuration > block.threshold`, `task.eventMode=off` com eventos sem tarefa) só aparecem **sem** `CpDTaskStart`, porque com `CpDTaskStart` o `CpDTaskExec` é emitido para toda tarefa rastreada; nesse caso aparece `CpDTaskStart presente: CpDTaskExec emitido para toda tarefa rastreada e tarefas sem exec viraram parciais`. `--explain` imprime as regras de atribuição, a regra de confirmação (sampler ≥ 80% das amostras + workers mínimos; fallback JFR só sem amostras; sintéticos só após confirmação sampler; malformados nunca confirmam), a distinção `blockedWorkers` real x efetivo e o motivo de cada descarte.
 
 ### 2.3 JSON (schema v1, resumido)
 
@@ -173,7 +177,7 @@ commonpool-doctor version
     "endpointsWithBlocking": 2, "blockEvents": 37, "blockedMs": 4812,
     "noContextEvents": 25, "noContextBlockedMs": 1900,
     "agentInternalEvents": 8, "agentInternalBlockedMs": 1600,
-    "totalBlockEvents": 48, "inScopeBlockEvents": 40, "inScopeBlockedMs": 5100,
+    "totalBlockEvents": 48, "inScopeBlockEvents": 52, "inScopeBlockedMs": 7008,
     "blockedMsPerRequestP95": 612, "blockedMsPerRequestP99": 1240, "requestsAffected": 14,
     "starvationEpisodes": 2, "starvationConfirmed": 1, "starvationCandidates": 1,
     "partialTasks": 8, "noRequestContextEvents": 0, "noRequestContextBlockedMs": 0,
@@ -200,14 +204,19 @@ commonpool-doctor version
       "stack": "com.acme.SearchService.remote(SearchService.java:88)" },
       "endpoints": [ { "endpoint": "GET /search", "blockedMs": 4100 } ] }
   ],
-  "unattributed": { "events": 3, "ms": 96, "reasons": { "outsideTask": 2, "noSnapshot": 1 }, "stacks": [] },
+  "unattributed": { "events": 3, "ms": 96, "reasons": { "outsideTask": 3 }, "stacks": [] },
   "requests": [ { "requestId": "r-8821", "traceId": "4bf9…", "endpoint": "GET /search", "blockedMs": 1240, "events": 5 } ]
 }
 ```
 
 Estabilidade: campos podem ser **adicionados** em versões menores; nunca removidos/renomeados no mesmo `schemaVersion` (continua `"1"`; todos os campos acima de janela/descarte/parciais/contexto/amostras são aditivos, D-33/D-34). `null` é usado para ausência.
 
-Identidades (testadas em `ReportClassificationTest`): `inScopeBlockEvents = atribuídos (blockEvents) + unattributedEvents + discarded.outsideTask + discarded.noSnapshot`; `inScopeBlockedMs = blockedMs + unattributedMs + ms desses descartes no escopo`; `totalBlockEvents` mantém o sentido anterior (tudo que foi lido, incluindo `discarded.nonWorkerThread`, `discarded.poolOutOfScope`, `discarded.idleWorker`, `discarded.belowThreshold` e internos do agente). Não-workers nunca aparecem em `unattributed`, atribuídos nem `inScopeBlockEvents`.
+Identidades (testadas em `ReportClassificationTest`):
+- `unattributedEvents == discarded.outsideTask` (não somar ambos); `discarded.noSnapshot` é reservado e sempre `0` (tarefa sem snapshot vira nível 2 `<sem-contexto>`).
+- `totalBlockEvents = attributedEvents (nível 1) + taskEvents (nível 2) + agentInternalEvents + unattributed.size()` — não inclui `discarded.nonWorkerThread`, `discarded.poolOutOfScope`, `discarded.idleWorker`, `discarded.belowThreshold` nem `discarded.endpointFiltered`.
+- `inScopeBlockEvents = atribuídos (blockEvents = L1 + L2) + unattributedEvents + discarded.belowThreshold + discarded.idleWorker + discarded.endpointFiltered`; `inScopeBlockedMs` é a mesma soma em ms dos blocos correspondentes.
+- `summary.blockEvents = L1 + L2` e é exatamente o valor da métrica `blockedEvents` do gate; `noContextEvents = taskEvents` (nível 2) e `noContextBlockedMs` é o ms do nível 2. `summary.blockedMs` (e a métrica `blockedMs` do gate) é o ms só do nível 1; o `blockedMs` de cada endpoint soma L1+L2, enquanto `blockedMs` por request e `requestsAffected` são só nível 1.
+- Não-workers nunca aparecem em `unattributed`, atribuídos nem `inScopeBlockEvents`.
 
 ### 2.4 Regras de `--fail-over` (gate de CI)
 
@@ -217,8 +226,8 @@ Sintaxe: `metrica>limite` ou `metrica=limite` — nos dois casos a regra **falha
 |---|---|---|
 | `blockedMsPerRequestP95` | p95 do blocked ms por request | `blockedMsPerRequestP95>50` |
 | `maxBlockedMsPerRequest` | máximo bloqueado por um request | `maxBlockedMsPerRequest>500` |
-| `blockedMs` | total de blocked ms (todos os endpoints) | `blockedMs>1000` |
-| `blockedEvents` | nº de eventos de bloqueio atribuídos | `blockedEvents=0` |
+| `blockedMs` | blocked ms nível 1 (blocos com contexto de request; nível 2 fica em `noContextBlockedMs`) | `blockedMs>1000` |
+| `blockedEvents` | nº de eventos de bloqueio atribuídos (nível 1 + nível 2, incluindo `<sem-contexto>`) | `blockedEvents=0` |
 | `requestsAffected` | nº de requests com bloqueio | `requestsAffected=0` |
 | `starvationEpisodes` | nº de episódios | `starvationEpisodes=0` |
 | `starvationConfirmed` | nº de episódios de starvation confirmados (sampler ou sobreposição JFR, conforme §2.2 item 5) | `starvationConfirmed=0` |
@@ -226,7 +235,7 @@ Sintaxe: `metrica>limite` ou `metrica=limite` — nos dois casos a regra **falha
 
 Comportamento: imprime uma linha por regra (`PASS/FAIL  métrica: valor (limite X)`), o motivo com endpoint/request quando falha, e termina com exit code 1 se alguma falhar (0 caso contrário). Com `--format json`, o relatório JSON vai para stdout (ou `-o`), as linhas de regra e `gate: PASS/FAIL` vão para stderr e o exit code continua sendo 1/0 conforme as regras (o JSON nunca é misturado com texto).
 
-**Regra padrão de starvation (D-33):** sem regra explícita `starvationConfirmed` e sem `--allow-starvation`, o `gate` acrescenta `starvationConfirmed=0`. A linha de falha traz a evidência para diagnóstico, ex.: `FAIL  starvationConfirmed: 1 (limite 0) [BLOCKED_ALL 1299 ms, workers 7/5 (fonte sampler, sem request context)]`. A confirmação depende das amostras do sampler coletadas durante o episódio (ou, quando o agente não tem amostras, da sobreposição de eventos JFR do escopo) — nunca apenas da janela de tarefas. `--allow-starvation` remove a regra padrão (volta ao comportamento antigo: sem regras, imprime o relatório e sai com 0). Uma regra explícita `--fail-over starvationConfirmed=N` substitui a padrão. Regras `blockedEvents` continuam existindo e contam só eventos atribuídos a requests; bloqueios sem contexto de request aparecem na linha como `[N sem contexto]` e no resumo (`requestContext`, `noRequestContext*`).
+**Regra padrão de starvation (D-33):** sem regra explícita `starvationConfirmed` e sem `--allow-starvation`, o `gate` acrescenta `starvationConfirmed=0`. A linha de falha traz a evidência para diagnóstico, ex.: `FAIL  starvationConfirmed: 1 (limite 0) [BLOCKED_ALL 1299 ms, workers 7/5 (fonte sampler, sem request context)]` (workers efetivos/requeridos; efetivos = `blockedThreadCount` do pico quando fonte sampler, senão `blockedWorkers`). A confirmação depende das amostras do sampler coletadas durante o episódio (ou, quando o agente não tem amostras, da sobreposição de eventos JFR do escopo) — nunca apenas da janela de tarefas. `--allow-starvation` remove a regra padrão (volta ao comportamento antigo: sem regras, imprime o relatório e sai com 0). Uma regra explícita `--fail-over starvationConfirmed=N` substitui a padrão. Regras `blockedEvents` continuam existindo e contam os eventos atribuídos (nível 1 **e** nível 2, inclusive `<sem-contexto>`); bloqueios sem contexto de request aparecem na linha como `[N sem contexto]` e no resumo (`requestContext`, `noRequestContext*`), mas não entram em `requestsAffected`, `blockedMsPerRequestP95`/P99 nem `maxBlockedMsPerRequest` (esses são só nível 1). Eventos malformados nunca confirmam starvation.
 
 Exit codes: `0` ok; `1` regra de gate falhou; `2` uso inválido; `3` arquivo ilegível/sem eventos JFR; `4` dump válido, mas sem nenhum `CpD*` (avisa que o agente não estava ativo ou não gravou).
 

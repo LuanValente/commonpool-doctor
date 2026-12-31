@@ -16,12 +16,22 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 
 ### Corrigido
 - CLI: `gate --format json` volta a emitir o relatório JSON em stdout/`-o`; linhas de regra e `gate: PASS/FAIL` vão para stderr, sem mudar o exit code.
+- Starvation (revisão por pares, D-36): episódio só é confirmado com blocos JFR **reais** antes de qualquer bloco sintético; sintéticos só para episódio confirmado com fonte `sampler` e worker com tarefa parcial sem **qualquer** bloco JFR real não ocioso sobreposto; `requestContext` recalculado com os blocos finais; episódios no mesmo instante fundem mantendo o kind mais severo.
+- Starvation: texto, gate e `blockedRatio` usam os **workers efetivos** (pico `blockedThreadCount` do sampler quando `confirmationSource=sampler`, senão `blockedWorkers` JFR reais); `requiredBlockedWorkers` emitido pelo agente é informativo e o CLI recalcula o mínimo em aritmética `long`; contadores malformados (negativos ou `blockedSamples > samples`) são normalizados, nunca confirmam e contaminam episódios fundidos; linhas de stack negativas (`arquivo:-2`) são aceitas.
+- Relatório: avisos de amostragem de `CpDTaskExec` só aparecem sem `CpDTaskStart` (com `CpDTaskStart`, `CpDTaskExec` é emitido para toda tarefa rastreada e há aviso próprio); tarefa sem snapshot vira nível 2 `<sem-contexto>` (nunca descarte), `noSnapshot` fica reservado `0`; identidades de escopo/contagem corrigidas em docs 06/07/12 e D-34 (D-36).
+- Scripts: `verify-schema.sh` usa `LC_ALL=C` também no `comm` (funcionava só em locale C; quebrava em `pt_BR.UTF-8`).
 - Classificação: bloqueios em threads não-worker vão somente para `discarded["non-worker-thread"]` (nunca para `unattributed`, atribuídos ou `inScopeBlockEvents`); `totalBlockEvents` mantém o sentido anterior.
 - Relatório: bloqueio em andamento no fim da gravação (kill abrupto) e workers bloqueados sem evento JFR de sleep deixam de sumir do relatório; episódio confirmado sem contexto de request é exposto explicitamente (`requestContext: none`, `<sem-contexto>`, aviso no gate) e nunca inventa request/endpoint.
 - Agente: corrida de shutdown do JFR (D-28, `setDumpOnExit` removido).
 - CLI: contenção interna do agente (ex.: `TaskListenerImpl.emit` na thread chamadora do help-join) vai ao bucket AGENT-INTERNAL e fica fora do gate (D-29); nível 2 agrupado por assinatura de bloqueio com `callerFrame` (D-15/D-17); `primitiveFrame` preserva o bloqueio real (D-23).
 - Starvation: confirmação por eventos com limiar calibrado e `blockedRatio` (D-22/D-25); help-join grava `CpDTaskExec` na thread chamadora (D-24); gate fail-safe com `task.eventMode=off` e clamp de `task.minDuration` (D-27).
 - CI: job `Verify (JDK 17/21/25/26)` roda `./mvnw -B verify` e valida o JSON contra `report-schema-v1.json` (D-30).
+
+### Limitações conhecidas (develop, D-35/D-36)
+- Confirmação por amostras depende do tempo de gravação quando há fase inicial de I/O nativo: o sampler só conta workers em `WAITING`/`TIMED_WAITING`/`BLOCKED` (estado `RUNNABLE` em `SocketRead`/`FileRead` não entra em `blockedSamples`) — gravação curta pode ficar abaixo de 80% e virar candidato; execução mais longa confirma.
+- Tarefas parciais/pareamento usam o fim da gravação global (multi-arquivo/corte no meio de `doExec`), e a duração de blocos sintéticos é aproximada em ms (interseção episódio × tarefa parcial).
+- O sampler chama `Thread.getAllStackTraces()` a cada amostra durante episódio ativo; falha silenciosa nessa coleta conta 0 workers bloqueados e pode rebaixar para candidato.
+- `scripts/verify-starvation-integration.sh` depende de `sleep 3`, kill por PID e `sed`/grep — adequado a smoke local, não a CI com carga; os demais itens de held-out/JMC/soak seguem pendentes.
 
 ## [0.2.0] — 2026-12-30
 
