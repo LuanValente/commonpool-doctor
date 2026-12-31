@@ -108,6 +108,69 @@
         }
       }
     },
+    "recordingWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "endMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "taskWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "endMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "discarded": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "belowThreshold": {
+          "type": "integer"
+        },
+        "poolOutOfScope": {
+          "type": "integer"
+        },
+        "outsideTask": {
+          "type": "integer"
+        },
+        "noSnapshot": {
+          "type": "integer"
+        },
+        "nonWorkerThread": {
+          "type": "integer"
+        },
+        "idleWorker": {
+          "type": "integer"
+        },
+        "endpointFiltered": {
+          "type": "integer"
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "required": [
@@ -159,6 +222,12 @@
         "totalBlockEvents": {
           "type": "integer"
         },
+        "inScopeBlockEvents": {
+          "type": "integer"
+        },
+        "inScopeBlockedMs": {
+          "type": "integer"
+        },
         "blockedMs": {
           "type": "integer"
         },
@@ -179,6 +248,18 @@
         },
         "starvationCandidates": {
           "type": "integer"
+        },
+        "partialTasks": {
+          "type": "integer"
+        },
+        "noRequestContextEvents": {
+          "type": "integer"
+        },
+        "noRequestContextBlockedMs": {
+          "type": "integer"
+        },
+        "requestContext": {
+          "enum": ["present", "none"]
         },
         "unattributedEvents": {
           "type": "integer"
@@ -422,6 +503,33 @@
           },
           "blockedRatio": {
             "type": "number"
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "blockedSamples": {
+            "type": "integer"
+          },
+          "blockedThreadCount": {
+            "type": "integer"
+          },
+          "jfrSimultaneousWorkers": {
+            "type": "integer"
+          },
+          "jfrSimultaneousMs": {
+            "type": "integer"
+          },
+          "confirmationSource": {
+            "enum": ["sampler", "jfr-overlap", "jfr-simultaneous", "none"]
+          },
+          "requestContext": {
+            "enum": ["present", "none"]
+          },
+          "blockedStacks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

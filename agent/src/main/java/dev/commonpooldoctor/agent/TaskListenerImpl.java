@@ -9,13 +9,18 @@ import java.util.concurrent.ForkJoinWorkerThread;
 
 /**
  * Implementação do {@link TaskListener} no agente: pilha de frames LIFO por
- * thread (doc 06 §2), só {@link ForkJoinWorkerThread}, arrays que crescem e
- * nunca encolhem, evento reutilizado por thread.
+ * thread (doc 06 §2), arrays que crescem e nunca encolhem, evento reutilizado
+ * por thread. Não filtra worker: o bridge chama enter/exit para toda tarefa
+ * rastreada, inclusive help-join/invoke direto no caller, que sai com
+ * {@code poolKind=0} (D-24); o CLI é que decide escopo pelo nome do worker.
  *
  * <p>{@code sample}: emite só tarefas com {@code dur >= task.minDuration}
  * (default = {@code block.threshold}); {@code all}: emite tudo;
- * {@code off}: nada. {@code CpDTaskExec.isEnabled()} falso não preenche nada.
- * Nenhum método lança.</p>
+ * {@code off}: nada. Com {@code CpDTaskStart} habilitado, {@code CpDTaskExec}
+ * é emitido para TODA tarefa rastreada (mesmo em {@code sample} ou abaixo do
+ * minDuration), para pareamento exato start↔exec; além disso o
+ * {@code CpDTaskStart} é emitido no enter. {@code CpDTaskExec.isEnabled()}
+ * falso não preenche nada. Nenhum método lança.</p>
  */
 final class TaskListenerImpl implements TaskListener {
     private static final int INITIAL_FRAMES = 32;
@@ -25,6 +30,7 @@ final class TaskListenerImpl implements TaskListener {
     private final ForkJoinPool common = ForkJoinPool.commonPool();
     private final ThreadLocal<Frames> frames = new ThreadLocal<>();
     private final ThreadLocal<CpDTaskExec> event = new ThreadLocal<>();
+    private final ThreadLocal<CpDTaskStart> startEvent = new ThreadLocal<>();
 
     static final class Frames {
         long[] startMs = new long[INITIAL_FRAMES];
@@ -55,10 +61,12 @@ final class TaskListenerImpl implements TaskListener {
                     grow(f);
                 }
                 int i = f.depth;
-                f.startMs[i] = System.currentTimeMillis();
+                long nowMs = System.currentTimeMillis();
+                f.startMs[i] = nowMs;
                 f.startNanos[i] = System.nanoTime();
                 f.ctx[i] = ctx;
                 f.depth = i + 1;
+                emitStart(task, ctx, nowMs);
             }
         } catch (Throwable ignored) {
             // nunca propaga
@@ -79,10 +87,52 @@ final class TaskListenerImpl implements TaskListener {
             long durNs = System.nanoTime() - f.startNanos[i];
             Object ctx = f.ctx[i];
             f.ctx[i] = null;
-            boolean emit = "all".equals(mode) || durNs >= minDurationNanos;
+            // Com CpDTaskStart habilitado, emite CpDTaskExec para TODA tarefa: o pareamento
+            // start<->exec identifica com exatidao as tarefas ainda em andamento (sem exec).
+            boolean emit = "all".equals(mode) || durNs >= minDurationNanos || startEnabled();
             if (emit) {
                 emit(task, ctx, f.startMs[i], durNs);
             }
+        } catch (Throwable ignored) {
+            // nunca propaga
+        }
+    }
+
+    private boolean startEnabled() {
+        try {
+            CpDTaskStart s = startEvent.get();
+            return s != null && s.isEnabled();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Emite CpDTaskStart no enter; nunca propaga. */
+    private void emitStart(Object task, Object ctx, long startMs) {
+        try {
+            CpDTaskStart s = startEvent.get();
+            if (s == null) {
+                s = new CpDTaskStart();
+                startEvent.set(s);
+            }
+            if (!s.isEnabled()) {
+                return;
+            }
+            s.taskClass = (task == null) ? "<unknown>" : task.getClass().getName();
+            s.poolKind = poolKind(task);
+            s.startEpochMillis = startMs;
+            if (ctx instanceof TraceSnapshot snap) {
+                s.requestId = snap.requestId();
+                s.traceId = snap.traceId();
+                s.spanId = snap.spanId();
+                s.endpoint = snap.endpoint();
+            } else {
+                s.requestId = null;
+                s.traceId = null;
+                s.spanId = null;
+                s.endpoint = null;
+            }
+            s.commit();
         } catch (Throwable ignored) {
             // nunca propaga
         }

@@ -71,7 +71,7 @@ Use Conventional Commits em inglês: `feat:`, `fix:`, `docs:`, `test:`, `build:`
 
 ## Versionamento
 
-SemVer enquanto `0.y.z` (API instável). O M0 corresponde à linha 0.1.x, o M1 à 0.1.1 e o M2 à 0.2.0. O `groupId` `io.github.luanvalente` reflete o namespace verificado no Sonatype (decisão D-14).
+SemVer enquanto `0.y.z` (API instável). O M0 corresponde à linha 0.1.x, o M1 à 0.1.1 e o M2 à 0.2.0. A 0.2.1 é o hotfix do shutdown do JFR (D-28) e a 0.3.0 consolida o `develop` com o sinal de starvation mais confiável (D-33 a D-38). O `groupId` `io.github.luanvalente` reflete o namespace verificado no Sonatype (decisão D-14).
 
 ## Publicação no Maven Central (release)
 
