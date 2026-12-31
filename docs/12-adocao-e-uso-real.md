@@ -94,7 +94,7 @@ Sinais de **go** (pelo menos 2 de 3):
 
 Sinais de **pivô** (repensar alvo/posicionamento):
 - todos dizem "nunca vi isso" mesmo depois de lembrar de casos concretos;
-- a resposta é "já resolvemos com o APM" ou "já trocamos por virtual threads + executor próprio" em 4 de 5 conversas;
+- a resposta é "já resolvemos com o APM" ou "já trocamos por virtual threads + executor próprio" em 4 de 5 conversas (para o que fazer depois de um achado real, ver §12);
 - a objeção dominante é política contra `-javaagent` — nesse caso o produto teria de ser outro (ex.: análise de JFR sem agente, com hook opcional), ou o alvo passa a ser o gate/CI.
 
 Registrar as respostas (sem nomes, sem dados internos) num arquivo de descoberta no repositório. **Nada de números inventados**: se 3 de 5 descreveram o incidente, o doc diz "3/5", não "a maioria esmagadora".
@@ -155,3 +155,73 @@ O que **não** fazer para adoção: métricas de pânico ("pare de congelar em p
 - **Crescimento:** boca a boca de quem teve a dor e achou o culpado — não campanha. Um post técnico honesto com a saída real vale mais que qualquer anúncio.
 - **Validação:** conversas reais antes e depois; números pequenos e verdadeiros (ex.: "3 de 5"), nunca inventados.
 - **Limite:** se as conversas não mostrarem a dor sem indução, mude o alvo — não insista na adoção de algo que ninguém pediu.
+
+
+## 12. Guia do problema real (issue #939): sinal → causa → correção
+
+Este guia nasceu da revalidação local do `jenkins-infra/plugin-health-scoring` (#939): um agendador interno disparava `parallelStream()` e cada worker fazia uma chamada bloqueante longa. O agente não foi alterado para "consertar" o app — ele passou a **mostrar** o que o relatório antigo escondia (tarefa em andamento sem `CpDTaskExec`, workers bloqueados amostrados pelo sampler, ausência de contexto de request) e o gate passou a **falhar** diante de starvation confirmada (D-33/D-34). Este guia é o que fazer com o relatório na mão.
+
+### 12.1 Ler o sinal
+
+| Sinal no relatório | Causa provável | Correção |
+|---|---|---|
+| `starvationConfirmed > 0`, episódio `BLOCKED_ALL`, `requestContext: "none"`, `endpoint: "<sem-contexto>"`, `blockedStacks` com `Thread.sleep` / `SocketRead` / `LockSupport.park` / monitor dentro de um método da aplicação | Chamada bloqueante dentro de `parallelStream()`/`ForkJoinTask` disparada **fora de um request** (scheduler, listener, startup, batch) ou sem propagação de contexto. Os workers do commonPool ficam parados e o pool inteiro para | Tirar o I/O bloqueante do commonPool: executor dedicado (ver §12.2) ou virtual threads por tarefa; manter `parallelStream` só para CPU curta. Se o bloqueio está em request, garantir propagação (`propagate=mdc|otel`) e timeouts de conexão/leitura |
+| `starvationConfirmed > 0`, `requestContext: "present"`, endpoint e `blockedStacks` claros | Mesma causa, mas dentro de um request rastreável; o endpoint `opener` do episódio mostra quem abriu o buraco | Corrigir o chamador (mover I/O para executor/virtual thread ou limitar o paralelismo) e usar o gate para não regredir |
+| `starvationCandidates > 0` (**não** confirmado; gate passa) | Sampler viu fila/ativos, mas menos de 80% das amostras com workers bloqueados ou menos que `requiredBlockedWorkers` | Não é starvation por bloqueio: pode ser CPU ou rajada curta. Medir CPU; se for CPU, limitar concorrência/tamanho do stream em vez de culpar bloqueio |
+| Episódio `SATURATED` com `samples > 0` e `blockedThreadCount == 0` (ou baixo) | Pool ocupado por trabalho de CPU, não por espera | Ajustar paralelismo/tamanho do stream ou mover CPU para pool dedicado; o relatório não deve ser lido como "bloqueio" |
+| `blockedEvents: 0` / `inScopeBlockEvents: 0`, `discarded.nonWorkerThread` alto | Bloqueio em threads que não são workers do commonPool (Tomcat, Hikari, JGit, main) | Não é starvation do pool; o relatório agora separa isso em `discarded` em vez de misturar em `unattributed` |
+| `discarded.outsideTask` alto, `partialTasks: 0` | Bloqueio real em worker entre tarefas (help-join, código do pool sem tarefa rastreada) | Investigar a stack em `unattributed.stacks`; pode ser chamada feita pelo próprio worker fora de `doExec` |
+| `discarded.idleWorker` alto | Workers bloqueados em `awaitWork` esperando trabalho (ociosos) | Normal; não é bloqueio de aplicação |
+| `Eventos sem contexto de request` / `noRequestContextBlockedMs` altos com `propagate=off` | Contexto de request não chega aos workers | Configurar `propagate=mdc` ou `propagate=otel` (ou passar o contexto explicitamente); sem isso, o endpoint fica `<sem-contexto>` e o gate `blockedEvents` não enxerga esses eventos — mas `starvationConfirmed` enxerga |
+| `partialTasks > 0` no relatório | A JVM/gravação terminou no meio de tarefas (típico de kill abrupto durante bloqueio longo) | Não é erro: essas tarefas foram consideradas até o fim da gravação. Se aparecerem muitas em regime normal, a gravação está sendo encerrada com trabalho em voo |
+| Eventos em `agentInternal*` | Threads do próprio agente (sampler periódico, contenção interna) | Fora do gate; ignorar para diagnóstico do app |
+
+Confirmação de leitura: `confirmationSource: "sampler"` = evidência sustentada por amostras (workers bloqueados durante o episódio); `"jfr-overlap"` = agente antigo/sem amostras, confirmação por sobreposição de eventos JFR; `"none"` = candidato. O texto do episódio mostra `samples=bloqueadas/total`, `pico`, `workersBloqueados=requeridos` e `fonte`.
+
+### 12.2 Correção no app (exemplo Spring)
+
+Antes — I/O bloqueante dentro do stream, sem request e sem limite:
+
+```java
+@Scheduled(fixedDelay = 60_000)
+public void probeAll() {
+    items.parallelStream().forEach(item -> client.fetch(item)); // cada worker do commonPool para no I/O
+}
+```
+
+Depois — executor dedicado, limitado e com rejeição fail-fast (sem fila infinita), e o stream deixa de ser dono do bloqueio:
+
+```java
+@Bean(destroyMethod = "shutdown")
+public ThreadPoolTaskExecutor probeExecutor() {
+    ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+    ex.setThreadNamePrefix("probe-");
+    ex.setCorePoolSize(4);
+    ex.setMaxPoolSize(4);
+    ex.setQueueCapacity(0);       // sem fila: quando os 4 estão ocupados, rejeita na hora (fail-fast)
+    ex.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+    ex.initialize();
+    return ex;
+}
+
+@Scheduled(fixedDelay = 60_000)
+public void probeAll() {
+    for (Item item : items) {
+        probeExecutor.execute(() -> probeOne(item)); // bloqueio acontece nas threads "probe-*"
+    }
+}
+```
+
+- O limitador é o executor: 4 chamadas simultâneas no máximo; a 5ª é rejeitada e o erro aparece no log na hora (fail-fast) em vez de enfileirar e mascarar.
+- Configure timeouts de conexão/leitura no cliente HTTP (connect/read) — sem timeout, o executor dedicado só troca o pool que trava.
+- Se o paralelismo for realmente desejado para CPU, `parallelStream` pode ficar em trechos sem I/O; para I/O concorrente use o executor acima ou `Executors.newVirtualThreadPerTaskExecutor()` (uma virtual thread por item, com limite de concorrência via semáforo se o downstream não aguentar).
+- Tratar rejeição (log/métrica) faz parte do fail-fast: rejeitar sem observar vira perda silenciosa de itens.
+
+### 12.3 Duas confusões comuns
+
+- **Virtual threads não removem o `parallelStream` do commonPool.** Criar uma virtual thread (ou usar `newVirtualThreadPerTaskExecutor`) onde roda um `parallelStream()` não move os workers do stream para as virtual threads: o `invoke`/fork dos filhos continua acontecendo no `ForkJoinPool.commonPool`, e um `Thread.sleep`/socket dentro do stream continua bloqueando workers reais do commonPool (é exatamente o que `blockedStacks` mostra com `ForkJoinPool.commonPool-worker-*`). Virtual threads resolvem o problema **quando a chamada bloqueante roda na própria virtual thread** (ou em executor dedicado), não quando ela está dentro de um stream paralelo.
+- **`ManagedBlocker` só ajuda pools que cooperam.** `ForkJoinPool.managedBlock`/`ManagedBlocker` só compensa em um `ForkJoinPool` que honra o mecanismo (o pool da tarefa cria threads de compensação temporárias, dentro do limite máximo do pool). No commonPool, o limite é fixo (default 256), bloqueios longos/ pendurados esgotam a compensação, e o mecanismo não cobre bloqueio fora de `managedBlock` (um `Thread.sleep` cru, socket, JDBC não chamam `managedBlock`), nem executors que não são ForkJoinPool. Use como paliativo só em bibliotecas que já cooperam com ManagedBlocker; a correção estrutural é tirar o bloqueio de cima do pool.
+
+### 12.4 Limite do que foi provado
+
+A revalidação local do plugin-health-scoring foi executada em clone descartável, com patch local no agendador e sem credenciais reais; ela comprova que o agente/CLI mostram o sinal (tarefas parciais, workers bloqueados amostrados, `requestContext: "none"`, gate padrão falhando) e que a correção do app é responsabilidade de quem o mantém — nenhuma correção foi aplicada no app. Os números da execução ficam nos artefatos locais (fora do git), e a tabela acima é qualitativa de propósito: não prometa ganho de latência sem medir no seu app.

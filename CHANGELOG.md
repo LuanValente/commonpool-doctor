@@ -6,7 +6,17 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 
 > **Aviso sobre 0.2.0:** a versão 0.2.0 publicada no Maven Central tem a corrida de shutdown do JFR (D-28): com `jfr.dumpPeriod > 0` (padrão 1m), `setDumpOnExit(true)` disputa com o hook de parada e o `agent.jfr` pode sair com 0 bytes (`Missing chunkfile when writing recording`). A correção está em `develop` e no patch `hotfix/0.2.1` (não publicado; aguardando decisão de release).
 
+### Adicionado
+- Agente: evento `CpDTaskStart` no início do `doExec` (pareamento exato start↔exec; tarefa em andamento vira parcial até o fim da gravação) e evidência por amostragem no `CpDStarvation` (`samples`, `blockedSamples`, `blockedThreadCount`, `requiredBlockedWorkers`, `blockedStacks`) — D-33.
+- CLI: janelas explícitas (`recordingWindow`, `taskWindow`), classificação de escopo explícita (`discarded` com `non-worker-thread`, `idle-worker`, `pool-out-of-scope`, `endpoint-filtered`; `inScopeBlockEvents`/`inScopeBlockedMs`), `partialTasks`, `requestContext`/`noRequestContextEvents`/`noRequestContextBlockedMs`; blocos sintéticos do sampler para sleeps em andamento; confirmação de starvation por amostras sustentadas (`confirmationSource: sampler`; fallback `jfr-overlap` só sem amostras) — D-33/D-34.
+- Gate: regra padrão `starvationConfirmed=0` (opt-out `--allow-starvation`; regra explícita `starvationConfirmed` substitui a padrão) com evidência na linha de falha (duração, workers, fonte, sem request context).
+- Schema v1 aditivo (`report-schema-v1.json`) para os novos campos.
+- Docs 06/07/12 §12: guia do problema real (`sinal → causa → correção`), exemplo de executor Spring com rejeição fail-fast, por que virtual threads não removem o `parallelStream` do commonPool e o limite do `ManagedBlocker`.
+- Script `scripts/verify-starvation-integration.sh`: integração leve com `parallel()` + sleep + kill abrupto validando campos novos, confirmação por sampler e gate padrão.
+
 ### Corrigido
+- Classificação: bloqueios em threads não-worker vão somente para `discarded["non-worker-thread"]` (nunca para `unattributed`, atribuídos ou `inScopeBlockEvents`); `totalBlockEvents` mantém o sentido anterior.
+- Relatório: bloqueio em andamento no fim da gravação (kill abrupto) e workers bloqueados sem evento JFR de sleep deixam de sumir do relatório; episódio confirmado sem contexto de request é exposto explicitamente (`requestContext: none`, `<sem-contexto>`, aviso no gate) e nunca inventa request/endpoint.
 - Agente: corrida de shutdown do JFR (D-28, `setDumpOnExit` removido).
 - CLI: contenção interna do agente (ex.: `TaskListenerImpl.emit` na thread chamadora do help-join) vai ao bucket AGENT-INTERNAL e fica fora do gate (D-29); nível 2 agrupado por assinatura de bloqueio com `callerFrame` (D-15/D-17); `primitiveFrame` preserva o bloqueio real (D-23).
 - Starvation: confirmação por eventos com limiar calibrado e `blockedRatio` (D-22/D-25); help-join grava `CpDTaskExec` na thread chamadora (D-24); gate fail-safe com `task.eventMode=off` e clamp de `task.minDuration` (D-27).
