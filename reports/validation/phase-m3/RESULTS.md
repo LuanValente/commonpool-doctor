@@ -401,3 +401,73 @@ parcial forte (5/7) fica como candidato.
   case-03 FAIL (56), case-04 PASS (0), case-05 FAIL (48), case-06 FAIL (7).
 - Controle CPU-only (d-cpu/case-02) segue PASS com 0 eventos L1/L2 e agora apenas como
   candidato de starvation (0/6 workers bloqueados).
+
+
+## Lote 1 - correções recomendadas, reanálise e teste vivo
+
+Implementa as decisões D-23..D-28 do `DECISOES.md` (todas aditivas no JSON v1,
+`schemaVersion` continua `1`): `primitiveFrame`; gravação de `CpDTaskExec` em
+help-join (qualquer thread que execute `doExec`, com `poolKind=0` quando o pool é
+nulo); limiar de starvation calibrado
+(`max(1, min(parallelism-1, ceil(2*parallelism/3)))` + `blockedRatio`); divisão do
+bucket AGENT-INTERNAL em ocioso vs contenção real; gate fail-safe com
+`task.eventMode=off` e clamp/aviso de `task.minDuration`; e correção da corrida de
+shutdown do JFR (`setDumpOnExit` removido, ver D-28).
+
+Testes: `mvnw -q test -pl agent,cli -am` passa — 21 testes no CLI (5 `MainM2Test`,
+3 `MainTest`, 9 `NoContextAttributionTest`, 4 `StarvationConfirmationTest`) e 10 no
+agente (9 `ConfigTest`, 1 `TaskListenerImplTest`).
+
+### Reanálise dos recordings existentes com o CLI novo
+
+Os `agent.jfr` da Fase 5 e das regressões foram gravados com o agente anterior; a
+reanálise com o CLI novo mostra apenas o que é decidido no CLI (primitivo, divisão do
+bucket interno, limiar/razão de starvation, gate). Artefatos em
+`artifacts/lote1-reanalysis/` (ignorados); todos `SCHEMA_VALID`.
+
+| caso | L1 | internos (ocioso + contenção) | starvation (workers/mínimo, razão) | gate |
+|---|---|---|---|---|
+| case-01 (j-jenkins) | 49 | 367 = 361 (39567 ms) + 6 (144 ms) | BLOCKED_ALL 7/5, 1.00 confirmado | FAIL 49 |
+| case-02 (d-cpu) | 0 | 347 = 346 (38784 ms) + 1 (39 ms) | SATURATED 0/5, 0.00 candidato | PASS 0 |
+| case-03 (b-socket) | 56 | 376 = 370 (39695 ms) + 6 (207 ms) | SATURATED 7/5, 1.00 confirmado | FAIL 56 |
+| case-04 (e-idle) | 0 | 325 = 324 (35510 ms) + 1 (85 ms) | sem episódio | PASS 0 |
+| case-05 (a-ratelimit) | 48 | 354 = 354 (38894 ms) + 0 (0 ms) | BLOCKED_ALL 7/5, 1.00 confirmado | FAIL 48 |
+| case-06 (c-lock) | 7 | 347 = 341 (37444 ms) + 6 (848 ms) | BLOCKED_ALL 7/5, 1.00 confirmado | FAIL 7 |
+| p6-socket-short | 19 | 100 = 94 (10252 ms) + 6 (621 ms) | SATURATED 5/5, 0.71 confirmado | FAIL 19 |
+| stress-map3 | 80 | 318 = 314 (16168 ms) + 4 (79 ms) | 6× BLOCKED_ALL 5/5, 0.71 confirmado | FAIL 80 |
+| m1 | 7 | 6 = 0 + 6 (155 ms) | sem episódio | FAIL 7 |
+| m2-attach | 7 | 47 = 41 (4385 ms) + 6 (123 ms) | sem episódio | FAIL 7 |
+
+`primitiveFrame` preserva o bloqueio real atrás do frame de aplicação: case-03 e
+p6-socket-short mostram `java.net.Socket$SocketInputStream.read`; case-01 mostra
+`java.lang.Thread.afterSleep` (JDK 21). A divisão do bucket confirma D-21: quase todo
+o volume interno é sleep periódico do sampler/dump; contenção real é ~4-6 eventos
+(39-848 ms). O limiar calibrado confirma bloqueio parcial forte (5/7 em
+p6-socket-short/stress-map3) e mantém o falso positivo de CPU como candidato (0/5).
+
+### Execuções vivas com agente + CLI finais
+
+Artefatos em `artifacts/lote1-*` (ignorados); todos `APP_EXIT=0`, `SCHEMA_VALID`.
+
+| cenário | configuração | L1 | gate | internos (ocioso + contenção) | starvation | observação |
+|---|---|---|---|---|---|---|
+| lote1-jenkins | `-Kind jenkins -N 56 -BlockMs 4000 -Requests 1 -Sequential -Propagate mdc` | 56 | FAIL 56 | 368 = 364 (40642 ms) + 4 (975 ms) | BLOCKED_ALL 7/5 confirmado | help-join: 56/56 em `GET /probes/run` (antes 49 L1 + 7 fora da tarefa) |
+| lote1-socket-short | `-Kind socket -N 14 -BlockMs 1000 -Propagate mdc` | 23 | FAIL 23 | 112 = 106 (11545 ms) + 6 (199 ms) | SATURATED 7/5 confirmado | primitivo `SocketInputStream.read` em 14 eventos |
+| lote1-minduration | ratelimit curto + `task.minDuration=5000ms` | 15 | FAIL 15 | 138 = 132 (14905 ms) + 6 (328 ms) | BLOCKED_ALL 7/5 confirmado | aviso em stderr e clamp para 10 ms; tarefas < 5 s continuam atribuídas |
+| lote1-eventmode-off | ratelimit curto + `task.eventMode=off` | 0 | FAIL (degradado) | 108 = 108 (11751 ms) + 0 (0 ms) | BLOCKED_ALL 7/5 confirmado | 53 eventos sem tarefa; gate falha com motivo explícito em vez de PASS 0 |
+
+A execução `lote1-eventmode-off` inicialmente produziu `agent.jfr` com 0 bytes
+(`Missing chunkfile when writing recording`), o mesmo defeito já presente em
+`p2-debug`. Corrigido em D-28 (remoção de `setDumpOnExit(true)`); a repetição gravou
+256 884 bytes sem erros de chunk, e os demais cenários vivos também não mostraram o
+erro. A falha foi real e intermitente: sem o fix, um shutdown podia perder o recording
+inteiro.
+
+**Limitação residual (não corrigida nesta rodada, registrada para decisão futura):**
+quando a contenção de `TaskListenerImpl.emit` ocorre na thread chamadora (help-join),
+a pilha tem frames do agente no topo mas também um frame de aplicação abaixo
+(`RepairController.repair`); pela regra atual (`agentInternal` só quando não há
+frame de aplicação), 1 evento de ~33 ms foi atribuído L1 e contou no gate em
+`lote1-socket-short` e `lote1-minduration`. É o custo do próprio agente medido como
+bloqueio da requisição; a regra atual foi mantida porque há teste sintético
+(`recordToolThenAppDump`) que fixa esse comportamento de propósito.
