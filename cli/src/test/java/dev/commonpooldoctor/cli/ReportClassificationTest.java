@@ -2,6 +2,7 @@ package dev.commonpooldoctor.cli;
 
 import dev.commonpooldoctor.CpDAgentInfoEvent;
 import dev.commonpooldoctor.CpDTaskExecEvent;
+import dev.commonpooldoctor.CpDTaskStartEvent;
 import jdk.jfr.Recording;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -276,5 +277,102 @@ final class ReportClassificationTest {
                 + a.discardedNanos.get("endpoint-filtered");
         assertEquals(a.inScopeNanos, a.attributedNanos + a.taskNanos + inScopeDiscardNanos,
                 "identidade de ms: inScope = atribuidos + descartes de escopo");
+        assertEquals(a.unattributed.size(), a.discarded.get("outside-task"),
+                "unattributedEvents == discarded.outsideTask (nao somar ambos)");
+        assertEquals(0L, a.discarded.get("no-snapshot"), "tarefa sem snapshot vira nivel 2; noSnapshot fica reservado 0");
+        long expectedTotal = a.attributedEvents + a.taskEvents + a.agentInternalEvents + a.unattributed.size();
+
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--min-blocked-ms", "25", "--format", "json"},
+                json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"totalBlockEvents\": " + expectedTotal), j);
+        assertTrue(j.contains("\"blockEvents\": " + (a.attributedEvents + a.taskEvents)),
+                "blockedEvents do gate = nivel 1 + nivel 2: " + j);
+        assertTrue(j.contains("\"noContextEvents\": " + a.taskEvents), j);
+        assertTrue(j.contains("\"inScopeBlockEvents\": " + a.inScopeEvents), j);
+        assertTrue(j.contains("\"inScopeBlockedMs\": " + (a.inScopeNanos / 1_000_000L)), j);
+        assertTrue(j.contains("\"unattributedEvents\": " + a.unattributed.size()), j);
+    }
+
+    private static void infoSampleEvent() {
+        CpDAgentInfoEvent info = new CpDAgentInfoEvent();
+        info.blockThresholdMs = 10L;
+        info.taskMinDurationMs = 10L;
+        info.taskEventMode = "sample";
+        info.poolScope = "common";
+        info.parallelism = 7;
+        info.poolSize = 7;
+        info.commit();
+    }
+
+    @Test
+    void samplingWarningSuppressedWhenTaskStartPresent(@TempDir Path dir) throws Exception {
+        Path out = dir.resolve("task-start.jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDTaskStartEvent.class).withoutThreshold();
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
+            r.enable(CpDAgentInfoEvent.class).withoutThreshold();
+            r.start();
+            infoSampleEvent();
+            runOn("ForkJoinPool.commonPool-worker-1", () -> {
+                long startMs = System.currentTimeMillis();
+                long startNs = System.nanoTime();
+                CpDTaskStartEvent s = new CpDTaskStartEvent();
+                s.taskClass = "demo.Task";
+                s.poolKind = 0;
+                s.startEpochMillis = startMs;
+                s.commit();
+                sleepQuiet(40);
+                CpDTaskExecEvent ev = new CpDTaskExecEvent();
+                ev.taskClass = "demo.Task";
+                ev.poolKind = 0;
+                ev.startEpochMillis = startMs;
+                ev.durationNanos = System.nanoTime() - startNs;
+                ev.sample = true;
+                ev.commit();
+            });
+            sleepQuiet(30);
+            r.stop();
+        }
+        StringBuilder text = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString()}, text, new StringBuilder()));
+        String t = text.toString();
+        assertTrue(t.contains("CpDTaskStart presente"), t);
+        assertFalse(t.contains("amostragem de CpDTaskExec pode omitir tarefas"), t);
+    }
+
+    @Test
+    void samplingWarningShownWithoutTaskStart(@TempDir Path dir) throws Exception {
+        Path out = dir.resolve("no-task-start.jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
+            r.enable(CpDAgentInfoEvent.class).withoutThreshold();
+            r.start();
+            infoSampleEvent();
+            runOn("ForkJoinPool.commonPool-worker-1", () -> {
+                long startMs = System.currentTimeMillis();
+                long startNs = System.nanoTime();
+                sleepQuiet(40);
+                CpDTaskExecEvent ev = new CpDTaskExecEvent();
+                ev.taskClass = "demo.Task";
+                ev.poolKind = 0;
+                ev.startEpochMillis = startMs;
+                ev.durationNanos = System.nanoTime() - startNs;
+                ev.sample = true;
+                ev.commit();
+            });
+            sleepQuiet(30);
+            r.stop();
+        }
+        StringBuilder text = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString()}, text, new StringBuilder()));
+        String t = text.toString();
+        assertTrue(t.contains("amostragem de CpDTaskExec pode omitir tarefas < 10 ms"), t);
+        assertFalse(t.contains("CpDTaskStart presente"), t);
     }
 }

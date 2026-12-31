@@ -732,7 +732,8 @@ final class Report {
                         agentInternalIdleEvents, agentInternalIdleNanos,
                         agentInternalContentionEvents, agentInternalContentionNanos,
                         unattributed.size(), thresholdMs, minMs, poolScope, episodes,
-                        analysis.recordingStartMs, analysis.recordingEndMs, inScopeEvents, inScopeNanos);
+                        analysis.recordingStartMs, analysis.recordingEndMs, inScopeEvents, inScopeNanos,
+                        !taskStarts.isEmpty());
         return new Result(text, 0, analysis);
     }
 
@@ -1401,7 +1402,8 @@ final class Report {
             long agentInternalContentionEvents, long agentInternalContentionNanos,
             long unattributedCount, long thresholdMs, long minMs, String poolScope,
             List<StarvationEpisode> episodes,
-            long recordingStartMs, long recordingEndMs, long inScopeEvents, long inScopeNanos) {
+            long recordingStartMs, long recordingEndMs, long inScopeEvents, long inScopeNanos,
+            boolean hasTaskStarts) {
         StringBuilder sb = new StringBuilder();
         // 1. Cabecalho
         sb.append("commonpool-doctor report\n");
@@ -1671,7 +1673,7 @@ final class Report {
         sb.append("\nOBSERVACOES\n");
         List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents,
                 taskEvents, agentInternalEvents, agentInternalIdleEvents, agentInternalContentionEvents,
-                unattributedCount);
+                unattributedCount, hasTaskStarts);
         if (partialTaskCount > 0) {
             observations.add(partialTaskCount + " tarefa(s) em andamento no fim da gravacao (CpDTaskStart sem CpDTaskExec) tratada(s) como parcial(is) ate o fim da gravacao");
         }
@@ -1705,12 +1707,13 @@ final class Report {
                     .append(" eventos / ").append(agentInternalIdleNanos / 1_000_000L).append(" ms; contencao real: ")
                     .append(agentInternalContentionEvents).append(" eventos / ").append(agentInternalContentionNanos / 1_000_000L)
                     .append(" ms); bloqueios nivel 2 sao agrupados por assinatura do topFrame e mostram o 2o frame da aplicacao como chamado por\n");
-            sb.append("starvation: episodio do sampler e candidato; com amostras do sampler (samples > 0) so fica confirmado quando o pico de workers distintos do commonPool bloqueados (WAITING/TIMED_WAITING/BLOCKED, fora de awaitWork) atinge >= max(1, min(parallelism-1, ceil(2*parallelism/3))) e >= 80% das amostras tem >= esse minimo (fonte sampler); sem amostras (agente antigo/fixture) usa sobreposicao de eventos de bloqueio JFR nao ociosos (fonte jfr-overlap); eventos de qualquer camada contam; blockedRatio = blockedWorkers/parallelism; candidato fica visivel no JSON e no texto, mas nao e confirmado; por padrao starvationConfirmed=0 derruba o gate (use --allow-starvation para optar por nao falhar); sem contexto de request e exposto explicitamente (requestContext) e nunca inventa request/endpoint\n");
+            sb.append("starvation: episodio do sampler e candidato; com amostras do sampler (samples > 0) so fica confirmado quando o pico de workers distintos do commonPool bloqueados (WAITING/TIMED_WAITING/BLOCKED, fora de awaitWork) atinge >= max(1, min(parallelism-1, ceil(2*parallelism/3))) e >= 80% das amostras tem >= esse minimo (fonte sampler); sem amostras (agente antigo/fixture) usa sobreposicao de eventos de bloqueio JFR reais (nao ociosos) de >= requiredBlockedWorkers workers (fonte jfr-overlap); eventos de qualquer camada contam; blocos sinteticos so sao gerados para episodio confirmado com fonte sampler e worker com tarefa parcial sem qualquer bloco JFR real sobreposto; eventos malformados (negativos/blockedSamples > samples) sao normalizados e nunca confirmam; blockedWorkers = workers distintos com bloco JFR real; workersBloqueados/blockedRatio usam o pico do sampler (blockedThreadCount) quando fonte sampler, senao blockedWorkers; candidato fica visivel no JSON e no texto, mas nao e confirmado; por padrao starvationConfirmed=0 derruba o gate (use --allow-starvation para optar por nao falhar); sem contexto de request e exposto explicitamente (requestContext) e nunca inventa request/endpoint\n");
             for (StarvationEpisode ep : episodes) {
                 sb.append("episodio ").append(kindName(ep.kind)).append(" em ").append(formatEpochMs(ep.startMs))
                         .append(" (").append(ep.durationMs).append(" ms): ")
                         .append(ep.confirmed ? "confirmado" : "candidato")
-                        .append(" (workers bloqueados distintos ").append(ep.blockedWorkers)
+                        .append(" (workers JFR reais ").append(ep.blockedWorkers)
+                        .append(", efetivos ").append(ep.effectiveBlockedWorkers())
                         .append(", minimo ").append(ep.requiredBlockedWorkers)
                         .append(", razao ").append(String.format(Locale.ROOT, "%.2f", ep.blockedRatio))
                         .append(", parallelism ").append(ep.parallelism)
@@ -2371,7 +2374,8 @@ final class Report {
     private static List<String> observations(AgentInfo info, long thresholdMs, String poolScope,
                                             Map<String, Long> discarded, long attributedEvents, long taskEvents,
                                             long agentInternalEvents, long agentInternalIdleEvents,
-                                            long agentInternalContentionEvents, long unattributedCount) {
+                                            long agentInternalContentionEvents, long unattributedCount,
+                                            boolean hasTaskStarts) {
         List<String> out = new ArrayList<>();
         if (agentInternalEvents > 0L) {
             out.add(agentInternalEvents + " eventos internos do agente (threads do proprio agente; ociosos/sleep periodico="
@@ -2403,16 +2407,23 @@ final class Report {
         } else if (outsideTask >= 10L) {
             out.add(outsideTask + " eventos fora de tarefa (sem CpDTaskExec cobrindo o intervalo)");
         }
-        if ("sample".equals(info.taskEventMode) || "off".equals(info.taskEventMode)) {
-            out.add("amostragem de CpDTaskExec pode omitir tarefas < " + info.taskMinDurationMs + " ms");
+        // Com CpDTaskStart presente o CpDTaskExec e emitido para TODA tarefa rastreada
+        // (startEnabled), mesmo em sample/off: os avisos de amostragem nao se aplicam.
+        if (hasTaskStarts) {
+            out.add("CpDTaskStart presente: CpDTaskExec emitido para toda tarefa rastreada e tarefas sem exec viraram parciais");
         }
-        if ("sample".equals(info.taskEventMode) && info.taskMinDurationMs > info.blockThresholdMs) {
-            out.add("task.minDuration=" + info.taskMinDurationMs + " ms maior que block.threshold="
-                    + info.blockThresholdMs + " ms: tarefas curtas com bloqueio reportavel podem nao ter CpDTaskExec; configure task.minDuration <= block.threshold");
-        }
-        if ("off".equals(info.taskEventMode) && unattributedCount > 0L) {
-            out.add("task.eventMode=off: nenhum CpDTaskExec foi emitido e " + unattributedCount
-                    + " eventos de bloqueio ficaram sem tarefa; a atribuicao esta desligada e o gate com --fail-over falha por seguranca");
+        if (!hasTaskStarts) {
+            if ("sample".equals(info.taskEventMode) || "off".equals(info.taskEventMode)) {
+                out.add("amostragem de CpDTaskExec pode omitir tarefas < " + info.taskMinDurationMs + " ms");
+            }
+            if ("sample".equals(info.taskEventMode) && info.taskMinDurationMs > info.blockThresholdMs) {
+                out.add("task.minDuration=" + info.taskMinDurationMs + " ms maior que block.threshold="
+                        + info.blockThresholdMs + " ms: tarefas curtas com bloqueio reportavel podem nao ter CpDTaskExec; configure task.minDuration <= block.threshold");
+            }
+            if ("off".equals(info.taskEventMode) && unattributedCount > 0L) {
+                out.add("task.eventMode=off: nenhum CpDTaskExec foi emitido e " + unattributedCount
+                        + " eventos de bloqueio ficaram sem tarefa; a atribuicao esta desligada e o gate com --fail-over falha por seguranca");
+            }
         }
         return out;
     }
