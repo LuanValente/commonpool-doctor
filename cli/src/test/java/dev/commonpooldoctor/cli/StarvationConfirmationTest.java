@@ -405,6 +405,96 @@ final class StarvationConfirmationTest {
         assertEquals(4, Report.requiredBlockedWorkers(5));
         assertEquals(4, Report.requiredBlockedWorkers(6));
         assertEquals(5, Report.requiredBlockedWorkers(7));
+        assertEquals(1_431_655_765, Report.requiredBlockedWorkers(Integer.MAX_VALUE));
+    }
+
+    @Test
+    void malformedCountersNeverConfirmAndAreNormalized(@TempDir Path dir) throws Exception {
+        Path out = dir.resolve("malformed-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            CpDStarvationEvent ev = new CpDStarvationEvent();
+            ev.startEpochMillis = System.currentTimeMillis();
+            ev.durationMillis = 300;
+            ev.kind = 0;
+            ev.parallelism = 3;
+            ev.poolSize = 3;
+            ev.samples = 10;
+            ev.blockedSamples = 20; // impossivel: > samples
+            ev.blockedThreadCount = 2;
+            ev.requiredBlockedWorkers = 2;
+            ev.commit();
+            Thread.sleep(30);
+            r.stop();
+        }
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
+        assertTrue(j.contains("\"starvationCandidates\": 1"), j);
+        assertTrue(j.contains("\"confirmed\": false"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
+        assertTrue(j.contains("\"blockedSamples\": 10"), j);
+        assertTrue(j.contains("\"blockedWorkers\": 0"), j);
+        assertFalse(j.contains("\"blockedSamples\": 20"), j);
+    }
+
+    @Test
+    void malformedPartialPoisonsMergedEpisode(@TempDir Path dir) throws Exception {
+        Path out = dir.resolve("malformed-merge-" + System.nanoTime() + ".jfr");
+        long start;
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            start = System.currentTimeMillis();
+            CpDStarvationEvent good = new CpDStarvationEvent();
+            good.startEpochMillis = start;
+            good.durationMillis = 300;
+            good.kind = 0;
+            good.parallelism = 3;
+            good.poolSize = 3;
+            good.samples = 10;
+            good.blockedSamples = 9;
+            good.blockedThreadCount = 2;
+            good.requiredBlockedWorkers = 2;
+            good.commit();
+            CpDStarvationEvent bad = new CpDStarvationEvent();
+            bad.startEpochMillis = start;
+            bad.durationMillis = 400;
+            bad.kind = 0;
+            bad.parallelism = 3;
+            bad.poolSize = 3;
+            bad.samples = 10;
+            bad.blockedSamples = -1;
+            bad.blockedThreadCount = -1;
+            bad.requiredBlockedWorkers = 2;
+            bad.commit();
+            Thread.sleep(30);
+            r.stop();
+        }
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationEpisodes\": 1"), j);
+        assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
+        assertTrue(j.contains("\"durationMs\": 400"), j);
+        assertTrue(j.contains("\"blockedSamples\": 9"), j);
+        assertFalse(j.contains("\"blockedSamples\": -1"), j);
+    }
+
+    @Test
+    void parseSigFrameAcceptsNegativeNativeLine() {
+        // "java.lang.Thread.sleep:-2": metodo sleep, linha -2 (nativo), sem ":-2" no nome do metodo.
+        Report.TopFrame f = Report.parseSigFrame("java.lang.Thread.sleep:-2");
+        assertEquals("java.lang.Thread", f.className);
+        assertEquals("sleep", f.method);
+        assertEquals(-2, f.line);
     }
 
     @Test

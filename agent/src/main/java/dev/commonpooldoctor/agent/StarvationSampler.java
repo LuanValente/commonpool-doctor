@@ -304,8 +304,9 @@ final class StarvationSampler implements Runnable {
         if (parallelism <= 1) {
             return 0;
         }
-        int twoThirdsCeil = (2 * parallelism + 2) / 3;
-        return Math.max(1, Math.min(parallelism - 1, twoThirdsCeil));
+        // Aritmetica em long: 2 * parallelism estoura int para parallelism > ~1.07e9.
+        long twoThirdsCeil = (2L * parallelism + 2L) / 3L;
+        return (int) Math.max(1L, Math.min((long) parallelism - 1L, twoThirdsCeil));
     }
 
     /**

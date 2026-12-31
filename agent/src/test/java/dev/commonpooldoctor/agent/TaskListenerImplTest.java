@@ -112,6 +112,7 @@ class TaskListenerImplTest {
         assertEquals(1, StarvationSampler.requiredBlockedWorkers(2));
         assertEquals(2, StarvationSampler.requiredBlockedWorkers(3));
         assertEquals(5, StarvationSampler.requiredBlockedWorkers(7));
+        assertEquals(1_431_655_765, StarvationSampler.requiredBlockedWorkers(Integer.MAX_VALUE));
         Thread worker = new Thread(() -> {
             try {
                 Thread.sleep(400);

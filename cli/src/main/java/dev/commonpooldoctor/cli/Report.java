@@ -117,7 +117,9 @@ final class Report {
         int runningAtPeak;
         long stealDelta;
         boolean partial;
-        /** Confirmado por eventos: >= requiredBlockedWorkers workers distintos bloqueados sobrepostos ao episodio. */
+        /** Evento com contadores impossiveis (negativos ou blockedSamples > samples): normalizado, nunca confirma. */
+        boolean malformed;
+        /** Confirmado pelo sampler (amostras sustentadas) ou, sem amostras, por eventos JFR reais sobrepostos. */
         boolean confirmed;
         /** Workers distintos com evento de bloqueio JFR real (nao ocioso) sobreposto ao episodio. */
         int blockedWorkers;
@@ -1008,7 +1010,7 @@ final class Report {
         return out;
     }
 
-    private static TopFrame parseSigFrame(String raw) {
+    static TopFrame parseSigFrame(String raw) {
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1017,8 +1019,10 @@ final class Report {
         int colon = raw.lastIndexOf(':');
         if (colon > 0) {
             String tail = raw.substring(colon + 1);
-            boolean digits = !tail.isEmpty();
-            for (int i = 0; i < tail.length(); i++) {
+            // Linha pode ser negativa (ex.: java.lang.Thread.sleep:-2 = metodo nativo).
+            int start = tail.startsWith("-") ? 1 : 0;
+            boolean digits = tail.length() > start;
+            for (int i = start; i < tail.length(); i++) {
                 if (!Character.isDigit(tail.charAt(i))) {
                     digits = false;
                     break;
@@ -1736,6 +1740,23 @@ final class Report {
         ep.blockedSamples = safeInt(event, "blockedSamples");
         ep.blockedThreadCount = safeInt(event, "blockedThreadCount");
         ep.blockedStacks = safeString(event, "blockedStacks");
+        // Validacao/normalizacao (D-36): contadores impossiveis nunca confirmam. O evento
+        // continua no relatorio como candidato, com os valores normalizados.
+        boolean bad = ep.durationMs < 0 || ep.samples < 0 || ep.blockedSamples < 0
+                || ep.blockedThreadCount < 0 || ep.parallelism < 0 || ep.poolSize < 0
+                || ep.peakQueued < 0 || ep.activeAtPeak < 0 || ep.runningAtPeak < 0
+                || ep.blockedSamples > ep.samples;
+        ep.malformed = bad;
+        if (ep.durationMs < 0) ep.durationMs = 0;
+        if (ep.samples < 0) ep.samples = 0;
+        if (ep.blockedSamples < 0) ep.blockedSamples = 0;
+        if (ep.blockedSamples > ep.samples) ep.blockedSamples = ep.samples;
+        if (ep.blockedThreadCount < 0) ep.blockedThreadCount = 0;
+        if (ep.parallelism < 0) ep.parallelism = 0;
+        if (ep.poolSize < 0) ep.poolSize = 0;
+        if (ep.peakQueued < 0) ep.peakQueued = 0;
+        if (ep.activeAtPeak < 0) ep.activeAtPeak = 0;
+        if (ep.runningAtPeak < 0) ep.runningAtPeak = 0;
         return ep;
     }
 
@@ -1757,6 +1778,7 @@ final class Report {
                         last.durationMs = e.startMs + e.durationMs - last.startMs;
                     }
                     last.peakQueued = Math.max(last.peakQueued, e.peakQueued);
+                    last.malformed = last.malformed || e.malformed;
                     last.activeAtPeak = Math.max(last.activeAtPeak, e.activeAtPeak);
                     last.runningAtPeak = Math.max(last.runningAtPeak, e.runningAtPeak);
                     last.partial = e.partial;
@@ -1795,6 +1817,16 @@ final class Report {
             int parallelism = e.parallelism > 0 ? e.parallelism : (info != null ? info.parallelism : 0);
             int required = requiredBlockedWorkers(parallelism);
             e.requiredBlockedWorkers = required;
+            if (e.malformed) {
+                // Contadores impossiveis (normalizados em readStarvation) nunca confirmam,
+                // mesmo que apos a normalizacao parecessem sustentados.
+                e.blockedWorkers = 0;
+                e.confirmed = false;
+                e.confirmationSource = "none";
+                e.blockedRatio = 0.0;
+                e.requestContext = "none";
+                continue;
+            }
             java.util.Set<String> workers = new java.util.HashSet<>();
             long epStartNanos = e.startMs * 1_000_000L;
             long epEndNanos = epStartNanos + Math.max(0L, e.durationMs) * 1_000_000L;
@@ -1895,8 +1927,9 @@ final class Report {
         if (parallelism <= 1) {
             return 0;
         }
-        int twoThirdsCeil = (2 * parallelism + 2) / 3;
-        return Math.max(1, Math.min(parallelism - 1, twoThirdsCeil));
+        // Aritmetica em long: 2 * parallelism estoura int para parallelism > ~1.07e9.
+        long twoThirdsCeil = (2L * parallelism + 2L) / 3L;
+        return (int) Math.max(1L, Math.min((long) parallelism - 1L, twoThirdsCeil));
     }
 
     /** Worker do commonPool estrito: ForkJoinPool.commonPool-worker-<digitos>. */
