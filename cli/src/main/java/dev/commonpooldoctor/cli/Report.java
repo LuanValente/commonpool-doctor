@@ -188,7 +188,7 @@ final class Report {
         TopFrame topFrame;
         /** 2o frame da aplicacao no mesmo stack ("chamado por"). */
         TopFrame callerFrame;
-        /** true quando todo frame nao-JDK da pilha e do proprio agente (bucket AGENT-INTERNAL). */
+        /** true quando o primeiro frame nao-JDK da pilha e do proprio agente (bucket AGENT-INTERNAL). */
         boolean agentInternal;
         /** true quando o bucket interno e sleep periodico do proprio agente (sleepQuietly/dumpLoop). */
         boolean agentInternalIdle;
@@ -703,12 +703,14 @@ final class Report {
         b.frames = formatFrames(event);
         b.signature = signatureOf(b.frames);
         b.primitiveFrame = readPrimitiveFrame(event);
-        boolean[] sawToolFrame = new boolean[1];
-        List<TopFrame> appFrames = readAppFrames(event, sawToolFrame);
+        boolean[] topNonJdkIsTool = new boolean[1];
+        List<TopFrame> appFrames = readAppFrames(event, topNonJdkIsTool);
         b.topFrame = appFrames.isEmpty() ? null : appFrames.get(0);
         b.callerFrame = appFrames.size() > 1 ? appFrames.get(1) : null;
-        // AGENT-INTERNAL: ha frames do agente e nenhum frame de aplicacao na pilha.
-        b.agentInternal = appFrames.isEmpty() && sawToolFrame[0];
+        // AGENT-INTERNAL: o primeiro frame nao-JDK da pilha pertence ao agente/bootstrap.
+        // Vale tambem quando ha frames de aplicacao abaixo (ex.: help-join que chamou o
+        // agente e esperou o emit): a contencao acontece DENTRO do codigo do agente.
+        b.agentInternal = topNonJdkIsTool[0];
         b.agentInternalIdle = b.agentInternal && isIdleInternal(event, kind);
         b.idleWait = readIdleWait(event);
         return b;
@@ -787,9 +789,13 @@ final class Report {
         return false;
     }
 
-    /** Pilha sem java.* e jdk.*: frames fora do agente (ate 3) e sinaliza se havia frames do agente. */
-    private static List<TopFrame> readAppFrames(RecordedEvent event, boolean[] sawToolFrame) {
+    /**
+     * Pilha sem java.* e jdk.*: frames de aplicacao (ate 3) e sinaliza se o primeiro
+     * frame nao-JDK pertence ao agente/bootstrap (regra de AGENT-INTERNAL por posicao).
+     */
+    private static List<TopFrame> readAppFrames(RecordedEvent event, boolean[] topNonJdkIsTool) {
         List<TopFrame> out = new ArrayList<>();
+        boolean seenNonJdk = false;
         try {
             if (event.getStackTrace() == null) {
                 return out;
@@ -801,9 +807,13 @@ final class Report {
                 }
                 String className = stripClassLoader(type);
                 if (isToolFrame(className)) {
-                    sawToolFrame[0] = true;
+                    if (!seenNonJdk) {
+                        topNonJdkIsTool[0] = true;
+                    }
+                    seenNonJdk = true;
                     continue;
                 }
+                seenNonJdk = true;
                 String method = frame.getMethod() != null ? frame.getMethod().getName() : "<unknown>";
                 int line = frame.getLineNumber();
                 String simple = className;

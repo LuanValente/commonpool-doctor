@@ -153,7 +153,7 @@ final class NoContextAttributionTest {
         return out;
     }
 
-    /** App -> emissao do agente -> sleep: topFrame deve pular os frames do agente. */
+    /** App (help-join) -> emissao do agente -> sleep: contencao dentro do agente. */
     private static void callThroughAgent() {
         Bridge.exit();
     }
@@ -457,16 +457,51 @@ final class NoContextAttributionTest {
     }
 
     @Test
-    void topFrameSkipsAgentFramesWhenAppFrameExists(@TempDir Path dir) throws Exception {
+    void agentContentionOnCallerThreadWithAppFrameBelowIsInternal(@TempDir Path dir) throws Exception {
+        // (a) App (help-join) -> Bridge.exit() -> lock/sleep dentro de TaskListenerImpl.emit.
+        // O primeiro frame nao-JDK e do agente, mesmo havendo frame de app abaixo
+        // (callThroughAgent): e AGENT-INTERNAL (contencao), nunca L1/L2, e o gate passa.
         Path jfr = recordToolThenAppDump(dir);
         Report.Analysis a = analyze(jfr);
 
-        assertEquals(0L, a.agentInternalEvents, "ha frame de aplicacao: e L2 real");
+        assertEquals(0L, a.attributedEvents, "contencao do agente nao pode virar L1");
+        assertEquals(0L, a.taskEvents, "contencao do agente nao pode virar L2");
+        assertEquals(1L, a.agentInternalEvents);
+        assertEquals(1L, a.agentInternalContentionEvents);
+        assertEquals(0L, a.agentInternalIdleEvents);
+        assertTrue(a.agentInternalNanos >= 80_000_000L);
+        assertTrue(a.endpoints.isEmpty());
+        assertTrue(a.requests.isEmpty());
+
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(0, gateCode, gateOut.toString());
+        assertTrue(gateOut.toString().contains("PASS  blockedEvents: 0 (limite 0)"), gateOut.toString());
+
+        StringBuilder jsonOut = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25",
+                "--format", "json"}, jsonOut, new StringBuilder()));
+        String json = jsonOut.toString();
+        assertTrue(json.contains("\"agentInternalContentionEvents\": 1"), json);
+        assertTrue(json.contains("\"blockEvents\": 0"), json);
+    }
+
+    @Test
+    void applicationBlockWithAppFrameOnTopStaysLevelTwo(@TempDir Path dir) throws Exception {
+        // (b) Bloqueio da aplicacao chamado de metodo de app: topo e frame de app,
+        // sem frames do agente no topo -> continua L2 com topFrame da aplicacao.
+        Path jfr = recordDump(dir, false, true);
+        Report.Analysis a = analyze(jfr);
+
+        assertEquals(0L, a.agentInternalEvents);
         assertEquals(1L, a.taskEvents);
+        assertEquals(0L, a.attributedEvents);
         Report.EndpointAgg agg = a.endpoints.get(Report.NO_CONTEXT_ENDPOINT);
         assertNotNull(agg);
+        assertEquals(Report.CONFIDENCE_TASK, agg.confidence);
         assertNotNull(agg.topFrame);
-        assertEquals("callThroughAgent", agg.topFrame.method, "topFrame deve pular dev.commonpooldoctor.agent/bootstrap");
+        assertEquals("fakeRemoteCall", agg.topFrame.method);
         assertTrue(agg.topFrame.className.contains("NoContextAttributionTest"));
     }
 
