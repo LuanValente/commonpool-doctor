@@ -249,6 +249,18 @@
         "starvationCandidates": {
           "type": "integer"
         },
+        "partialTasks": {
+          "type": "integer"
+        },
+        "noRequestContextEvents": {
+          "type": "integer"
+        },
+        "noRequestContextBlockedMs": {
+          "type": "integer"
+        },
+        "requestContext": {
+          "enum": ["present", "none"]
+        },
         "unattributedEvents": {
           "type": "integer"
         },
@@ -491,6 +503,27 @@
           },
           "blockedRatio": {
             "type": "number"
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "blockedSamples": {
+            "type": "integer"
+          },
+          "blockedThreadCount": {
+            "type": "integer"
+          },
+          "confirmationSource": {
+            "enum": ["sampler", "jfr-overlap", "none"]
+          },
+          "requestContext": {
+            "enum": ["present", "none"]
+          },
+          "blockedStacks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

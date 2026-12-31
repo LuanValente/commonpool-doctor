@@ -105,6 +105,7 @@ public final class Main {
             String arg = args.get(i);
             switch (arg) {
                 case "--fail-over" -> opts.failOverRules.add(valueArg(args, ++i, arg, err));
+                case "--allow-starvation" -> opts.allowStarvation = true;
                 case "--endpoint" -> opts.endpointFilter = valueArg(args, ++i, arg, err);
                 case "--min-blocked-ms" -> opts.minBlockedMs = longArg(args, ++i, arg, err);
                 case "--block-threshold" -> { opts.blockThresholdMs = longArg(args, ++i, arg, err); opts.blockThresholdSet = true; }
@@ -131,6 +132,20 @@ public final class Main {
         List<Report.GateRule> rules;
         try { rules = Report.parseGateRules(opts.failOverRules); }
         catch (IllegalArgumentException e) { return fail(err, e.getMessage(), 2); }
+        // D-33: por padrao qualquer episodio de starvation confirmado derruba o gate.
+        // --allow-starvation faz opt-out; uma regra explicita starvationConfirmed tambem substitui a padrao.
+        if (!opts.allowStarvation) {
+            boolean hasStarvationRule = false;
+            for (Report.GateRule r : rules) {
+                if ("starvationConfirmed".equals(r.metric)) {
+                    hasStarvationRule = true;
+                    break;
+                }
+            }
+            if (!hasStarvationRule) {
+                rules.add(new Report.GateRule("starvationConfirmed", 0L));
+            }
+        }
         Report.Result result = Report.analyze(files, opts);
         if (result.exitCode == 4) return fail(err, "nenhum evento CpD* encontrado (agente nao estava ativo)", 4);
         if (result.exitCode == 3) return fail(err, "arquivo nao e um JFR valido (ou sem eventos JFR): " + files.get(0), 3);

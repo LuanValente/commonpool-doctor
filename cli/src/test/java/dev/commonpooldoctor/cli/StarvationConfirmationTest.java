@@ -1,6 +1,7 @@
 package dev.commonpooldoctor.cli;
 
 import dev.commonpooldoctor.CpDStarvationEvent;
+import dev.commonpooldoctor.CpDTaskStartEvent;
 import jdk.jfr.Recording;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,12 +73,147 @@ final class StarvationConfirmationTest {
         assertTrue(json.contains("\"blockedWorkers\": 2"), json);
         assertTrue(json.contains("\"requiredBlockedWorkers\": 2"), json);
         assertTrue(json.contains("\"blockedRatio\": 0.6667"), json);
+        assertTrue(json.contains("\"confirmationSource\": \"jfr-overlap\""), json);
 
         StringBuilder text = new StringBuilder();
         assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--explain"}, text, new StringBuilder()));
         assertTrue(text.toString().contains("confirmado"), text.toString());
         assertTrue(text.toString().contains("confirmados 1"), text.toString());
         assertTrue(text.toString().contains("starvation: episodio do sampler e candidato"), text.toString());
+    }
+
+    /**
+     * Fase 1: sampler com amostras sustentadas + CpDTaskStart parcial + bloco sintetico
+     * (sleep em andamento sem evento JFR) + gate padrao starvationConfirmed=0.
+     */
+    private static Path recordSampler(Path dir) throws Exception {
+        Path out = dir.resolve("sampler-" + System.nanoTime() + ".jfr");
+        long startMs;
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDTaskStartEvent.class).withoutThreshold();
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            startMs = System.currentTimeMillis();
+            final long taskStart = startMs;
+            Thread worker = new Thread(() -> {
+                CpDTaskStartEvent s = new CpDTaskStartEvent();
+                s.taskClass = "demo.SleepTask";
+                s.poolKind = 0;
+                s.startEpochMillis = taskStart;
+                s.commit();
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }, "ForkJoinPool.commonPool-worker-1");
+            worker.start();
+            Thread.sleep(60);
+            CpDStarvationEvent ev = new CpDStarvationEvent();
+            ev.startEpochMillis = startMs;
+            ev.durationMillis = 400;
+            ev.kind = 0;
+            ev.peakQueued = 3;
+            ev.parallelism = 3;
+            ev.poolSize = 3;
+            ev.activeAtPeak = 1;
+            ev.runningAtPeak = 0;
+            ev.stealDelta = 0;
+            ev.partial = false;
+            ev.samples = 10;
+            ev.blockedSamples = 9;
+            ev.blockedThreadCount = 2;
+            ev.requiredBlockedWorkers = 2;
+            ev.blockedStacks = "ForkJoinPool.commonPool-worker-1|java.lang.Thread.sleep:-2 <- demo.SleepTask.run:10";
+            ev.commit();
+            worker.join();
+            Thread.sleep(30);
+            r.stop();
+        }
+        return out;
+    }
+
+    @Test
+    void samplerConfirmsWithSustainedSamplesAndSynthesizesBlock(@TempDir Path dir) throws Exception {
+        Path jfr = recordSampler(dir);
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 1"), j);
+        assertTrue(j.contains("\"partialTasks\": 1"), j);
+        assertTrue(j.contains("\"noRequestContextEvents\": 1"), j);
+        assertTrue(j.contains("\"noRequestContextBlockedMs\":"), j);
+        assertTrue(j.contains("\"requestContext\": \"none\""), j);
+        assertTrue(j.contains("\"samples\": 10"), j);
+        assertTrue(j.contains("\"blockedSamples\": 9"), j);
+        assertTrue(j.contains("\"blockedThreadCount\": 2"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"sampler\""), j);
+        assertTrue(j.contains("\"blockedStacks\": [\"ForkJoinPool.commonPool-worker-1|"), j);
+        assertTrue(j.contains("\"confidence\": \"task\""), j);
+        assertTrue(j.contains("\"endpoint\": \"<sem-contexto>\""), j);
+
+        StringBuilder text = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString()}, text, new StringBuilder()));
+        String t = text.toString();
+        assertTrue(t.contains("fonte=sampler"), t);
+        assertTrue(t.contains("sem-contexto-de-request"), t);
+        assertTrue(t.contains("Tarefas parciais (em andamento)"), t);
+        assertTrue(t.contains("parcial(is) CpDTaskStart"), t);
+
+        // Gate padrao (sem --allow-starvation) falha com duracao e workers.
+        StringBuilder gate = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString()}, gate, new StringBuilder());
+        assertEquals(1, gateCode, gate.toString());
+        assertTrue(gate.toString().contains("FAIL  starvationConfirmed: 1 (limite 0) ["), gate.toString());
+        assertTrue(gate.toString().contains("BLOCKED_ALL 400 ms, workers 2/2 (fonte sampler, sem request context)"), gate.toString());
+        assertTrue(gate.toString().contains("gate: FAIL"), gate.toString());
+
+        // Opt-out: --allow-starvation volta ao comportamento antigo (imprime o relatorio, exit 0).
+        StringBuilder allowed = new StringBuilder();
+        int allowedCode = Main.run(new String[] {"gate", jfr.toString(), "--allow-starvation"}, allowed, new StringBuilder());
+        assertEquals(0, allowedCode, allowed.toString());
+        assertTrue(allowed.toString().contains("commonpool-doctor report"), allowed.toString());
+
+        // Regra explicita starvationConfirmed substitui a padrao.
+        StringBuilder explicit = new StringBuilder();
+        int explicitCode = Main.run(new String[] {"gate", jfr.toString(), "--fail-over", "starvationConfirmed=5"},
+                explicit, new StringBuilder());
+        assertEquals(0, explicitCode, explicit.toString());
+        assertTrue(explicit.toString().contains("PASS  starvationConfirmed: 1 (limite 5)"), explicit.toString());
+        assertTrue(explicit.toString().contains("gate: PASS"), explicit.toString());
+    }
+
+    @Test
+    void samplerSamplesRuleDoesNotConfirmWithoutSustainedSamples(@TempDir Path dir) throws Exception {
+        Path out = dir.resolve("sampler-cand-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            long startMs = System.currentTimeMillis();
+            CpDStarvationEvent ev = new CpDStarvationEvent();
+            ev.startEpochMillis = startMs;
+            ev.durationMillis = 300;
+            ev.kind = 1;
+            ev.parallelism = 3;
+            ev.poolSize = 3;
+            ev.samples = 10;
+            ev.blockedSamples = 7; // 70% < 80%
+            ev.blockedThreadCount = 2;
+            ev.requiredBlockedWorkers = 2;
+            ev.blockedStacks = "";
+            ev.commit();
+            Thread.sleep(30);
+            r.stop();
+        }
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
     }
 
     @Test

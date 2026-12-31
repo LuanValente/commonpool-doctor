@@ -46,6 +46,7 @@ final class Report {
         String output;
         boolean invalid;
         String format = "text";
+        boolean allowStarvation;
         StringBuilder outputText = new StringBuilder();
         java.util.List<String> failOverRules = new java.util.ArrayList<>();
     }
@@ -99,6 +100,10 @@ final class Report {
         long minMs;
         String poolScope;
         List<StarvationEpisode> episodes;
+        int partialTasks;
+        long noRequestContextEvents;
+        long noRequestContextNanos;
+        String requestContext = "none";
     }
 
     static final class StarvationEpisode {
@@ -120,6 +125,18 @@ final class Report {
         int requiredBlockedWorkers;
         /** Razao blockedWorkers / parallelism (0.0 quando parallelism desconhecido). */
         double blockedRatio;
+        /** Total de amostras do episodio no sampler (0 = agente antigo/sem amostras). */
+        int samples;
+        /** Amostras em que >= required workers distintos estavam bloqueados. */
+        int blockedSamples;
+        /** Pico de workers distintos do commonPool bloqueados (nao ociosos) numa amostra. */
+        int blockedThreadCount;
+        /** Assinaturas de pilha capturadas pelo sampler (linhas worker|frames). */
+        String blockedStacks;
+        /** Fonte da confirmacao: "sampler", "jfr-overlap" ou "none". */
+        String confirmationSource = "none";
+        /** Contexto de request nos bloqueios sobrepostos: "present" ou "none". */
+        String requestContext = "none";
     }
 
     private static final Set<String> BLOCK_EVENTS = Set.of(
@@ -127,6 +144,7 @@ final class Report {
             "jdk.SocketRead", "jdk.SocketWrite", "jdk.FileRead", "jdk.FileWrite");
 
     private static final String TASK_EVENT = "dev.commonpooldoctor.CpDTaskExec";
+    private static final String TASK_START_EVENT = "dev.commonpooldoctor.CpDTaskStart";
     private static final String INFO_EVENT = "dev.commonpooldoctor.CpDAgentInfo";
     private static final String STARVATION_EVENT = "dev.commonpooldoctor.CpDStarvation";
 
@@ -148,6 +166,20 @@ final class Report {
         int line = -1;
     }
 
+    /** CpDTaskStart lido do JFR: inicio de tarefa, pareado com CpDTaskExec pelo inicio. */
+    static final class TaskStart {
+        long threadId;
+        String threadName;
+        String taskClass;
+        int poolKind;
+        long startMs;
+        long jfrStartNanos;
+        String requestId;
+        String traceId;
+        String spanId;
+        String endpoint;
+    }
+
     static final class Task {
         long threadId;
         String threadName;
@@ -165,6 +197,8 @@ final class Report {
         String spanId;
         String endpoint;
         boolean sample;
+        /** Tarefa em andamento no fim da gravacao (CpDTaskStart sem CpDTaskExec correspondente). */
+        boolean partial;
 
         boolean hasSnapshot() {
             return requestId != null || traceId != null || spanId != null || endpoint != null;
@@ -201,8 +235,14 @@ final class Report {
         String primitiveFrame;
         /** Worker ocioso (awaitWork nos 4 primeiros frames), lido da pilha bruta. */
         boolean idleWait;
+        /** Bloco sintetizado a partir das amostras do sampler (sleep em andamento sem evento JFR). */
+        boolean syntheticSampler;
         String kindLabel() {
-            return labelOf(kind);
+            if (!syntheticSampler) {
+                return labelOf(kind);
+            }
+            String base = labelOf(kind);
+            return "sampler".equals(base) ? "sampler" : base + " (sampler)";
         }
 
         long durationMs() {
@@ -324,6 +364,7 @@ final class Report {
 
     static Result analyze(List<Path> files, Options opts) throws IOException {
         List<Task> tasks = new ArrayList<>();
+        List<TaskStart> taskStarts = new ArrayList<>();
         List<Block> blocks = new ArrayList<>();
         List<StarvationEpisode> rawEpisodes = new ArrayList<>();
         AgentInfo info = null;
@@ -331,6 +372,7 @@ final class Report {
         boolean anyCpd = false;
         long recordingStartMs = Long.MAX_VALUE;
         long recordingEndMs = Long.MIN_VALUE;
+        long recordingEndNanos = Long.MIN_VALUE;
         try {
             for (Path file : files) {
                 RecordingFile recording = new RecordingFile(file);
@@ -339,10 +381,14 @@ final class Report {
                     RecordedEvent event = recording.readEvent();
                     anyEvent = true;
                     try {
-                        long evStart = event.getStartTime().toEpochMilli();
-                        long evEnd = event.getEndTime().toEpochMilli();
+                        java.time.Instant evStartInstant = event.getStartTime();
+                        java.time.Instant evEndInstant = event.getEndTime();
+                        long evStart = evStartInstant.toEpochMilli();
+                        long evEnd = evEndInstant.toEpochMilli();
                         if (evStart < recordingStartMs) recordingStartMs = evStart;
                         if (evEnd > recordingEndMs) recordingEndMs = evEnd;
+                        long evEndNs = evEndInstant.getEpochSecond() * 1_000_000_000L + evEndInstant.getNano();
+                        if (evEndNs > recordingEndNanos) recordingEndNanos = evEndNs;
                     } catch (RuntimeException ignored) {
                         // evento sem timestamp legivel: ignora para a janela
                     }
@@ -350,6 +396,9 @@ final class Report {
                     if (TASK_EVENT.equals(name)) {
                         anyCpd = true;
                         tasks.add(readTask(event));
+                    } else if (TASK_START_EVENT.equals(name)) {
+                        anyCpd = true;
+                        taskStarts.add(readTaskStart(event));
                     } else if (INFO_EVENT.equals(name)) {
                         anyCpd = true;
                         AgentInfo next = readInfo(event);
@@ -388,6 +437,9 @@ final class Report {
         long minMs = Math.max(thresholdMs, opts.minBlockedMs);
         String poolScope = opts.poolScope != null ? opts.poolScope
                 : (info != null && info.poolScope != null ? info.poolScope : "common");
+        long recEndMs = recordingEndMs == Long.MIN_VALUE ? 0L : recordingEndMs;
+        long recEndNanos = recordingEndNanos == Long.MIN_VALUE ? recEndMs * 1_000_000L : recordingEndNanos;
+        addPartialTasks(tasks, taskStarts, recEndMs, recEndNanos);
 
         Map<String, Long> discarded = new TreeMap<>();
         Map<String, Long> discardedNanos = new TreeMap<>();
@@ -403,6 +455,15 @@ final class Report {
                 .thenComparingLong(t -> t.startMs)
                 .thenComparingLong(t -> t.durationNanos)
                 .thenComparing(t -> t.taskClass == null ? "" : t.taskClass));
+        blocks.sort(Comparator.comparingLong((Block b) -> b.threadId)
+                .thenComparingLong(b -> b.startMs)
+                .thenComparingLong(b -> b.endMs));
+
+        // Episodios: parciais do mesmo inicio viram um so; blocos sinteticos do sampler
+        // (sleep em andamento sem evento JFR) entram antes da atribuicao L2.
+        List<StarvationEpisode> episodes = mergeEpisodes(rawEpisodes);
+        List<Block> realBlocks = new ArrayList<>(blocks);
+        addSyntheticSamplerBlocks(episodes, tasks, realBlocks, blocks, recEndMs, recEndNanos);
         blocks.sort(Comparator.comparingLong((Block b) -> b.threadId)
                 .thenComparingLong(b -> b.startMs)
                 .thenComparingLong(b -> b.endMs));
@@ -619,8 +680,7 @@ final class Report {
         }
         long unattributedNanosTotal = 0L;
         for (Block b : unattributed) { unattributedNanosTotal += b.durationNanos; }
-        List<StarvationEpisode> episodes = mergeEpisodes(rawEpisodes);
-        confirmEpisodes(episodes, blocks, info);
+        confirmEpisodes(episodes, blocks, info, tasks);
         Analysis analysis = new Analysis();
         analysis.files = files; analysis.opts = opts; analysis.info = info; analysis.tasks = tasks;
         analysis.endpoints = endpoints; analysis.requests = requests;
@@ -640,6 +700,14 @@ final class Report {
         analysis.discardedNanos = discardedNanos;
         analysis.thresholdMs = thresholdMs; analysis.minMs = minMs; analysis.poolScope = poolScope;
         analysis.episodes = episodes;
+        int partialCount = 0;
+        for (Task t : tasks) {
+            if (t.partial) partialCount++;
+        }
+        analysis.partialTasks = partialCount;
+        analysis.noRequestContextEvents = taskEvents;
+        analysis.noRequestContextNanos = taskNanos;
+        analysis.requestContext = attributedEvents > 0L ? "present" : "none";
         String text = "json".equals(opts.format)
                 ? renderJson(analysis)
                 : render(files, opts, info, tasks, endpoints, requests, unattributed,
@@ -712,6 +780,251 @@ final class Report {
         t.endpoint = safeString(event, "endpoint");
         t.sample = safeBoolean(event, "sample");
         return t;
+    }
+
+    private static TaskStart readTaskStart(RecordedEvent event) {
+        TaskStart s = new TaskStart();
+        try {
+            s.threadId = event.getThread() != null ? event.getThread().getJavaThreadId() : -1L;
+            s.threadName = event.getThread() != null ? event.getThread().getJavaName() : null;
+        } catch (RuntimeException ignored) {
+        }
+        s.taskClass = safeString(event, "taskClass");
+        s.poolKind = safeInt(event, "poolKind");
+        s.startMs = safeLong(event, "startEpochMillis");
+        try {
+            java.time.Instant st = event.getStartTime();
+            s.jfrStartNanos = st.getEpochSecond() * 1_000_000_000L + st.getNano();
+        } catch (RuntimeException ignored) {
+            s.jfrStartNanos = s.startMs * 1_000_000L;
+        }
+        s.requestId = safeString(event, "requestId");
+        s.traceId = safeString(event, "traceId");
+        s.spanId = safeString(event, "spanId");
+        s.endpoint = safeString(event, "endpoint");
+        return s;
+    }
+
+    /**
+     * Pareia CpDTaskStart com CpDTaskExec por (threadId, startEpochMillis). Start sem exec
+     * correspondente e tarefa ainda em andamento (parcial=true) que termina no fim da gravacao.
+     */
+    private static void addPartialTasks(List<Task> tasks, List<TaskStart> starts,
+            long recordingEndMs, long recordingEndNanos) {
+        if (starts == null || starts.isEmpty()) {
+            return;
+        }
+        Map<String, Integer> execCount = new HashMap<>();
+        for (Task t : tasks) {
+            Integer cur = execCount.get(t.threadId + "@" + t.startMs);
+            execCount.put(t.threadId + "@" + t.startMs, cur == null ? 1 : cur + 1);
+        }
+        for (TaskStart s : starts) {
+            String key = s.threadId + "@" + s.startMs;
+            Integer available = execCount.get(key);
+            if (available != null && available > 0) {
+                execCount.put(key, available - 1);
+                continue;
+            }
+            Task t = new Task();
+            t.threadId = s.threadId;
+            t.threadName = s.threadName;
+            t.taskClass = s.taskClass;
+            t.poolKind = s.poolKind;
+            t.startMs = s.startMs;
+            t.endMs = Math.max(s.startMs, recordingEndMs);
+            t.startNanos = s.startMs * 1_000_000L;
+            t.jfrStartNanos = s.jfrStartNanos;
+            long jfrEnd = Math.max(s.jfrStartNanos, recordingEndNanos);
+            t.jfrEndNanos = jfrEnd;
+            t.durationNanos = Math.max(0L, jfrEnd - s.jfrStartNanos);
+            t.endNanos = t.startNanos + t.durationNanos;
+            t.requestId = s.requestId;
+            t.traceId = s.traceId;
+            t.spanId = s.spanId;
+            t.endpoint = s.endpoint;
+            t.sample = false;
+            t.partial = true;
+            tasks.add(t);
+        }
+    }
+
+    /**
+     * Blocos sinteticos a partir das assinaturas de pilha do sampler: cobrem sleeps/esperas
+     * em andamento que nunca geraram evento JFR (processo morto no meio). So sintetiza para
+     * worker com tarefa parcial sobreposta e sem Thread.sleep JFR real sobreposto.
+     */
+    private static void addSyntheticSamplerBlocks(List<StarvationEpisode> episodes, List<Task> tasks,
+            List<Block> realBlocks, List<Block> out, long recordingEndMs, long recordingEndNanos) {
+        if (episodes == null || episodes.isEmpty()) {
+            return;
+        }
+        for (StarvationEpisode ep : episodes) {
+            if (ep.blockedStacks == null || ep.blockedStacks.isEmpty()) {
+                continue;
+            }
+            long epStart = ep.startMs;
+            long epEnd = ep.startMs + Math.max(0L, ep.durationMs);
+            Map<String, String> workerSig = new java.util.LinkedHashMap<>();
+            for (String line : ep.blockedStacks.split("\\n")) {
+                if (line == null) {
+                    continue;
+                }
+                line = line.trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                int bar = line.indexOf('|');
+                if (bar <= 0 || bar + 1 >= line.length()) {
+                    continue;
+                }
+                String worker = line.substring(0, bar).trim();
+                String sig = line.substring(bar + 1).trim();
+                workerSig.putIfAbsent(worker, sig);
+            }
+            for (Map.Entry<String, String> en : workerSig.entrySet()) {
+                String worker = en.getKey();
+                String sig = en.getValue();
+                Task partial = null;
+                for (Task t : tasks) {
+                    if (!t.partial || t.threadName == null || !t.threadName.equals(worker)) {
+                        continue;
+                    }
+                    if (t.endMs < epStart || t.startMs > epEnd) {
+                        continue;
+                    }
+                    if (partial == null || t.startMs > partial.startMs) {
+                        partial = t;
+                    }
+                }
+                if (partial == null) {
+                    continue;
+                }
+                if (hasRealSleepBlock(realBlocks, worker, epStart, epEnd)) {
+                    continue;
+                }
+                long s = Math.max(epStart, partial.startMs);
+                long e = Math.min(epEnd, Math.max(partial.endMs, s));
+                if (e <= s) {
+                    continue;
+                }
+                List<TopFrame> parsed = parseSigEntries(sig);
+                List<String> frames = new ArrayList<>();
+                List<TopFrame> app = new ArrayList<>();
+                for (TopFrame tf : parsed) {
+                    frames.add(topFrameText(tf));
+                    if (app.size() < 2 && !isJdkFrame(tf.className) && !isToolFrame(tf.className)) {
+                        app.add(tf);
+                    }
+                }
+                Block b = new Block();
+                b.kind = kindFromSignature(sig);
+                b.syntheticSampler = true;
+                b.threadId = partial.threadId;
+                b.threadName = worker;
+                b.startMs = s;
+                b.endMs = e;
+                b.startNanos = s * 1_000_000L;
+                b.endNanos = e * 1_000_000L;
+                b.durationNanos = (e - s) * 1_000_000L;
+                b.frames = frames;
+                b.topFrame = app.isEmpty() ? (parsed.isEmpty() ? null : parsed.get(0)) : app.get(0);
+                b.callerFrame = app.size() > 1 ? app.get(1) : null;
+                b.primitiveFrame = frames.isEmpty() ? null : frames.get(0);
+                b.signature = signatureOf(b.topFrame);
+                b.agentInternal = false;
+                b.agentInternalIdle = false;
+                b.idleWait = false;
+                out.add(b);
+            }
+        }
+    }
+
+    private static boolean hasRealSleepBlock(List<Block> realBlocks, String worker, long epStart, long epEnd) {
+        if (realBlocks == null) {
+            return false;
+        }
+        for (Block b : realBlocks) {
+            if (!"jdk.ThreadSleep".equals(b.kind) || b.idleWait) {
+                continue;
+            }
+            if (b.threadName == null || !b.threadName.equals(worker)) {
+                continue;
+            }
+            if (b.endMs >= epStart && b.startMs <= epEnd) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String kindFromSignature(String sig) {
+        String s = sig == null ? "" : sig;
+        if (s.contains("Thread.sleep") || s.contains("TimeUnit.sleep") || s.contains(".sleep:")) {
+            return "jdk.ThreadSleep";
+        }
+        if (s.contains("park")) {
+            return "jdk.ThreadPark";
+        }
+        if (s.contains("wait") || s.contains("await")) {
+            return "jdk.JavaMonitorWait";
+        }
+        return "sampler";
+    }
+
+    private static List<TopFrame> parseSigEntries(String sig) {
+        List<TopFrame> out = new ArrayList<>();
+        if (sig == null) {
+            return out;
+        }
+        for (String raw : sig.split(" <- ")) {
+            TopFrame f = parseSigFrame(raw.trim());
+            if (f != null) {
+                out.add(f);
+            }
+        }
+        return out;
+    }
+
+    private static TopFrame parseSigFrame(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        int line = -1;
+        String head = raw;
+        int colon = raw.lastIndexOf(':');
+        if (colon > 0) {
+            String tail = raw.substring(colon + 1);
+            boolean digits = !tail.isEmpty();
+            for (int i = 0; i < tail.length(); i++) {
+                if (!Character.isDigit(tail.charAt(i))) {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits) {
+                try {
+                    line = Integer.parseInt(tail);
+                } catch (NumberFormatException ignored) {
+                    line = -1;
+                }
+                head = raw.substring(0, colon);
+            }
+        }
+        int dot = head.lastIndexOf('.');
+        if (dot <= 0 || dot + 1 >= head.length()) {
+            return null;
+        }
+        TopFrame f = new TopFrame();
+        f.className = head.substring(0, dot);
+        f.method = head.substring(dot + 1);
+        f.line = line;
+        if (line >= 0) {
+            int ld = f.className.lastIndexOf('.');
+            String simple = ld >= 0 ? f.className.substring(ld + 1) : f.className;
+            f.file = simple + ".java";
+        }
+        return f;
     }
 
     private static AgentInfo readInfo(RecordedEvent event) {
@@ -1088,12 +1401,18 @@ final class Report {
         } else {
             sb.append("janela da gravacao: (sem eventos JFR)\n");
         }
+        int partialTaskCount = 0;
+        for (Task t : tasks) {
+            if (t.partial) partialTaskCount++;
+        }
         if (windowStart != Long.MAX_VALUE) {
             sb.append("janela de tarefas: ").append(formatEpochMs(windowStart)).append(" .. ")
                     .append(formatEpochMs(windowEnd)).append(" (duracao ")
-                    .append(windowEnd - windowStart).append(" ms; so CpDTaskExec)\n");
+                    .append(windowEnd - windowStart).append(" ms; CpDTaskExec")
+                    .append(partialTaskCount > 0 ? " + " + partialTaskCount + " parcial(is) CpDTaskStart" : "")
+                    .append(")\n");
         } else {
-            sb.append("janela de tarefas: (sem tarefas CpDTaskExec)\n");
+            sb.append("janela de tarefas: (sem tarefas CpDTaskExec/CpDTaskStart)\n");
         }
         if (info != null) {
             sb.append("agente: version=").append(nz(info.version))
@@ -1159,6 +1478,10 @@ final class Report {
                 .append(" (BLOCKED_ALL ").append(countKind(episodes, 0)).append(", SATURATED ").append(countKind(episodes, 1))
                 .append("; confirmados ").append(confirmedEpisodes)
                 .append(", candidatos ").append(episodes.size() - confirmedEpisodes).append(")\n");
+        sb.append("Tarefas parciais (em andamento) ....... ").append(partialTaskCount).append("\n");
+        sb.append("Contexto de request nos bloqueios ..... ").append(attributedEvents > 0L ? "present" : "none").append("\n");
+        sb.append("Eventos sem contexto de request ....... ").append(taskEvents)
+                .append(" / ").append(taskNanos / 1_000_000L).append(" ms (nao inventa request/endpoint)\n");
         sb.append("Nao atribuido ......................... ").append(unattributed.size()).append(" eventos / ")
                 .append(unattributedNanos / 1_000_000L).append(" ms\n");
         if (info != null) {
@@ -1260,7 +1583,13 @@ final class Report {
                 if (ep.partial) sb.append(" partial");
                 sb.append(" workersBloqueados=").append(ep.blockedWorkers).append("/").append(ep.requiredBlockedWorkers)
                         .append(String.format(Locale.ROOT, " (razao %.2f)", ep.blockedRatio))
+                        .append(" samples=").append(ep.blockedSamples).append("/").append(ep.samples)
+                        .append(" pico=").append(ep.blockedThreadCount)
+                        .append(" fonte=").append(ep.confirmationSource)
                         .append(ep.confirmed ? " confirmado" : " candidato (nao confirmado)");
+                if (ep.confirmed && "none".equals(ep.requestContext)) {
+                    sb.append(" sem-contexto-de-request");
+                }
                 sb.append("\n");
             }
         }
@@ -1317,6 +1646,13 @@ final class Report {
         List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents,
                 taskEvents, agentInternalEvents, agentInternalIdleEvents, agentInternalContentionEvents,
                 unattributedCount);
+        if (partialTaskCount > 0) {
+            observations.add(partialTaskCount + " tarefa(s) em andamento no fim da gravacao (CpDTaskStart sem CpDTaskExec) tratada(s) como parcial(is) ate o fim da gravacao");
+        }
+        if (attributedEvents == 0L && taskEvents > 0L) {
+            observations.add("bloqueios sem contexto de request (" + taskEvents + " eventos / "
+                    + (taskNanos / 1_000_000L) + " ms): sem request/endpoint; nao inventa request e nao conta em requestsAffected");
+        }
         if (observations.isEmpty()) {
             sb.append("(nenhuma)\n");
         } else {
@@ -1343,7 +1679,7 @@ final class Report {
                     .append(" eventos / ").append(agentInternalIdleNanos / 1_000_000L).append(" ms; contencao real: ")
                     .append(agentInternalContentionEvents).append(" eventos / ").append(agentInternalContentionNanos / 1_000_000L)
                     .append(" ms); bloqueios nivel 2 sao agrupados por assinatura do topFrame e mostram o 2o frame da aplicacao como chamado por\n");
-            sb.append("starvation: episodio do sampler e candidato; so fica confirmado quando pelo menos max(1, min(parallelism-1, ceil(2*parallelism/3))) workers distintos do commonPool (parallelism >= 2) tem evento de bloqueio JFR nao ocioso (awaitWork excluido) sobreposto a janela do episodio; eventos de qualquer camada contam; blockedRatio = blockedWorkers/parallelism; candidato fica visivel no JSON e no texto, mas nao e confirmado; starvation nao altera o gate\n");
+            sb.append("starvation: episodio do sampler e candidato; com amostras do sampler (samples > 0) so fica confirmado quando o pico de workers distintos do commonPool bloqueados (WAITING/TIMED_WAITING/BLOCKED, fora de awaitWork) atinge >= max(1, min(parallelism-1, ceil(2*parallelism/3))) e >= 80% das amostras tem >= esse minimo (fonte sampler); sem amostras (agente antigo/fixture) usa sobreposicao de eventos de bloqueio JFR nao ociosos (fonte jfr-overlap); eventos de qualquer camada contam; blockedRatio = blockedWorkers/parallelism; candidato fica visivel no JSON e no texto, mas nao e confirmado; por padrao starvationConfirmed=0 derruba o gate (use --allow-starvation para optar por nao falhar); sem contexto de request e exposto explicitamente (requestContext) e nunca inventa request/endpoint\n");
             for (StarvationEpisode ep : episodes) {
                 sb.append("episodio ").append(kindName(ep.kind)).append(" em ").append(formatEpochMs(ep.startMs))
                         .append(" (").append(ep.durationMs).append(" ms): ")
@@ -1351,7 +1687,11 @@ final class Report {
                         .append(" (workers bloqueados distintos ").append(ep.blockedWorkers)
                         .append(", minimo ").append(ep.requiredBlockedWorkers)
                         .append(", razao ").append(String.format(Locale.ROOT, "%.2f", ep.blockedRatio))
-                        .append(", parallelism ").append(ep.parallelism).append(")\n");
+                        .append(", parallelism ").append(ep.parallelism)
+                        .append(", samples ").append(ep.blockedSamples).append("/").append(ep.samples)
+                        .append(", pico ").append(ep.blockedThreadCount)
+                        .append(", fonte ").append(ep.confirmationSource)
+                        .append(", requestContext ").append(ep.requestContext).append(")\n");
             }
         }
         return sb.toString();
@@ -1370,6 +1710,10 @@ final class Report {
         ep.runningAtPeak = safeInt(event, "runningAtPeak");
         ep.stealDelta = safeLong(event, "stealDelta");
         ep.partial = safeBoolean(event, "partial");
+        ep.samples = safeInt(event, "samples");
+        ep.blockedSamples = safeInt(event, "blockedSamples");
+        ep.blockedThreadCount = safeInt(event, "blockedThreadCount");
+        ep.blockedStacks = safeString(event, "blockedStacks");
         return ep;
     }
 
@@ -1391,6 +1735,10 @@ final class Report {
                     last.activeAtPeak = Math.max(last.activeAtPeak, e.activeAtPeak);
                     last.runningAtPeak = Math.max(last.runningAtPeak, e.runningAtPeak);
                     last.partial = e.partial;
+                    last.samples = Math.max(last.samples, e.samples);
+                    last.blockedSamples = Math.max(last.blockedSamples, e.blockedSamples);
+                    last.blockedThreadCount = Math.max(last.blockedThreadCount, e.blockedThreadCount);
+                    last.blockedStacks = unionStackLines(last.blockedStacks, e.blockedStacks);
                     continue;
                 }
             }
@@ -1408,6 +1756,11 @@ final class Report {
      * a atribuicao. Nunca altera gate nem buckets.
      */
     static void confirmEpisodes(List<StarvationEpisode> episodes, List<Block> blocks, AgentInfo info) {
+        confirmEpisodes(episodes, blocks, info, null);
+    }
+
+    static void confirmEpisodes(List<StarvationEpisode> episodes, List<Block> blocks, AgentInfo info,
+            List<Task> tasks) {
         if (episodes == null) {
             return;
         }
@@ -1432,7 +1785,76 @@ final class Report {
             }
             e.blockedWorkers = workers.size();
             e.blockedRatio = parallelism > 0 ? (double) e.blockedWorkers / (double) parallelism : 0.0;
-            e.confirmed = required > 0 && e.blockedWorkers >= required;
+            if (e.samples > 0) {
+                // Confirmacao sustentada pelo sampler: >= 80% das amostras com >= required
+                // workers bloqueados e pico >= required. Sem fallback JFR quando ha amostras.
+                boolean sustained = (long) e.blockedSamples * 5L >= (long) e.samples * 4L;
+                boolean enough = required > 0 && e.blockedThreadCount >= required;
+                e.confirmed = sustained && enough;
+                e.confirmationSource = e.confirmed ? "sampler" : "none";
+            } else {
+                // Fallback para agente antigo/sem amostras: sobreposicao de eventos JFR.
+                e.confirmed = required > 0 && e.blockedWorkers >= required;
+                e.confirmationSource = e.confirmed ? "jfr-overlap" : "none";
+            }
+            e.requestContext = episodeHasRequestContext(e, blocks, tasks) ? "present" : "none";
+        }
+    }
+
+    /** Ha bloqueio nao ocioso de worker do commonPool sobreposto ao episodio com contexto de request? */
+    private static boolean episodeHasRequestContext(StarvationEpisode e, List<Block> blocks, List<Task> tasks) {
+        if (blocks == null || tasks == null) {
+            return false;
+        }
+        long epStart = e.startMs;
+        long epEnd = e.startMs + Math.max(0L, e.durationMs);
+        for (Block b : blocks) {
+            if (!isCommonWorker(b) || b.isIdleWait()) {
+                continue;
+            }
+            if (b.endMs < epStart || b.startMs > epEnd) {
+                continue;
+            }
+            for (Task t : tasks) {
+                if (t.threadId != b.threadId || !t.hasSnapshot()) {
+                    continue;
+                }
+                if (t.endMs < epStart || t.startMs > epEnd) {
+                    continue;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Une linhas distintas de blockedStacks preservando ordem, limite 10. */
+    private static String unionStackLines(String a, String b) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        addLines(set, a);
+        addLines(set, b);
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (String s : set) {
+            if (n > 0) {
+                sb.append('\n');
+            }
+            sb.append(s);
+            if (++n >= 10) {
+                break;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static void addLines(java.util.Set<String> set, String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        for (String line : text.split("\\n")) {
+            if (line != null && !line.trim().isEmpty()) {
+                set.add(line.trim());
+            }
         }
     }
 
@@ -1574,6 +1996,10 @@ final class Report {
                 .append(", \"starvationEpisodes\": ").append(a.episodes.size())
                 .append(", \"starvationConfirmed\": ").append(countConfirmed(a.episodes))
                 .append(", \"starvationCandidates\": ").append(a.episodes.size() - countConfirmed(a.episodes))
+                .append(", \"partialTasks\": ").append(a.partialTasks)
+                .append(", \"noRequestContextEvents\": ").append(a.noRequestContextEvents)
+                .append(", \"noRequestContextBlockedMs\": ").append(a.noRequestContextNanos / 1_000_000L)
+                .append(", \"requestContext\": ").append(jsonString(a.requestContext))
                 .append(", \"unattributedEvents\": ").append(a.unattributed.size())
                 .append(", \"unattributedMs\": ").append(a.unattributedNanos / 1_000_000L)
                 .append(", \"parallelism\": ").append(a.info != null ? a.info.parallelism : 0)
@@ -1660,7 +2086,24 @@ final class Report {
                     .append(", \"blockedWorkers\": ").append(e.blockedWorkers)
                     .append(", \"requiredBlockedWorkers\": ").append(e.requiredBlockedWorkers)
                     .append(", \"blockedRatio\": ").append(String.format(Locale.ROOT, "%.4f", e.blockedRatio))
-                    .append("}");
+                    .append(", \"samples\": ").append(e.samples)
+                    .append(", \"blockedSamples\": ").append(e.blockedSamples)
+                    .append(", \"blockedThreadCount\": ").append(e.blockedThreadCount)
+                    .append(", \"confirmationSource\": ").append(jsonString(e.confirmationSource))
+                    .append(", \"requestContext\": ").append(jsonString(e.requestContext))
+                    .append(", \"blockedStacks\": [");
+            int stackCount = 0;
+            if (e.blockedStacks != null && !e.blockedStacks.isEmpty()) {
+                for (String line : e.blockedStacks.split("\\n")) {
+                    if (line == null || line.trim().isEmpty()) {
+                        continue;
+                    }
+                    if (stackCount > 0) sb.append(", ");
+                    sb.append(jsonString(line.trim()));
+                    stackCount++;
+                }
+            }
+            sb.append("]}");
         }
         sb.append("],\n");
         // unattributed (nivel 3: confianca nenhuma)
@@ -1819,6 +2262,24 @@ final class Report {
         if ("blockedEvents".equals(rule.metric) && a.taskEvents > 0L) {
             sb.append(" [").append(a.taskEvents).append(" sem contexto]");
         }
+        if ("starvationConfirmed".equals(rule.metric) && value > 0L) {
+            sb.append(" [");
+            int n = 0;
+            for (StarvationEpisode e : a.episodes) {
+                if (!e.confirmed) {
+                    continue;
+                }
+                if (n++ > 0) sb.append("; ");
+                sb.append(kindName(e.kind)).append(' ').append(e.durationMs).append(" ms, workers ")
+                        .append(e.blockedThreadCount).append('/').append(e.requiredBlockedWorkers)
+                        .append(" (fonte ").append(e.confirmationSource);
+                if ("none".equals(e.requestContext)) {
+                    sb.append(", sem request context");
+                }
+                sb.append(")");
+            }
+            sb.append("]");
+        }
         sb.append("\n");
         return sb.toString();
     }
@@ -1840,6 +2301,7 @@ final class Report {
             case "blockedEvents" -> a.attributedEvents + a.taskEvents;
             case "requestsAffected" -> a.requests.size();
             case "starvationEpisodes" -> a.episodes.size();
+            case "starvationConfirmed" -> countConfirmed(a.episodes);
             case "unattributedMs" -> a.unattributedNanos / 1_000_000L;
             default -> throw new IllegalArgumentException("metrica desconhecida: " + metric);
         };
