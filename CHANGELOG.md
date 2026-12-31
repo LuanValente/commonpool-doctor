@@ -15,6 +15,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 - Script `scripts/verify-starvation-integration.sh`: integração leve com `parallel()` + sleep + kill abrupto validando campos novos, confirmação por sampler e gate padrão.
 
 ### Corrigido
+- CLI: `gate --format json` volta a emitir o relatório JSON em stdout/`-o`; linhas de regra e `gate: PASS/FAIL` vão para stderr, sem mudar o exit code.
 - Classificação: bloqueios em threads não-worker vão somente para `discarded["non-worker-thread"]` (nunca para `unattributed`, atribuídos ou `inScopeBlockEvents`); `totalBlockEvents` mantém o sentido anterior.
 - Relatório: bloqueio em andamento no fim da gravação (kill abrupto) e workers bloqueados sem evento JFR de sleep deixam de sumir do relatório; episódio confirmado sem contexto de request é exposto explicitamente (`requestContext: none`, `<sem-contexto>`, aviso no gate) e nunca inventa request/endpoint.
 - Agente: corrida de shutdown do JFR (D-28, `setDumpOnExit` removido).

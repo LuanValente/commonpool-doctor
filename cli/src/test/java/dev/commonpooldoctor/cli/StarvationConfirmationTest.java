@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -169,6 +170,25 @@ final class StarvationConfirmationTest {
         assertTrue(gate.toString().contains("FAIL  starvationConfirmed: 1 (limite 0) ["), gate.toString());
         assertTrue(gate.toString().contains("BLOCKED_ALL 400 ms, workers 2/2 (fonte sampler, sem request context)"), gate.toString());
         assertTrue(gate.toString().contains("gate: FAIL"), gate.toString());
+
+        // --format json: relatorio JSON na saida (stdout/-o), linhas do gate em stderr, exit 1.
+        StringBuilder gateJson = new StringBuilder();
+        StringBuilder gateJsonErr = new StringBuilder();
+        int gateJsonCode = Main.run(new String[] {"gate", jfr.toString(), "--format", "json"}, gateJson, gateJsonErr);
+        assertEquals(1, gateJsonCode, gateJson.toString());
+        assertTrue(gateJson.toString().startsWith("{"), gateJson.toString());
+        assertTrue(gateJson.toString().contains("\"schemaVersion\": \"1\""), gateJson.toString());
+        assertTrue(gateJson.toString().contains("\"starvationConfirmed\": 1"), gateJson.toString());
+        assertFalse(gateJson.toString().contains("gate: FAIL"), gateJson.toString());
+        assertTrue(gateJsonErr.toString().contains("FAIL  starvationConfirmed: 1 (limite 0)"), gateJsonErr.toString());
+        assertTrue(gateJsonErr.toString().contains("gate: FAIL"), gateJsonErr.toString());
+        Path jsonFile = dir.resolve("gate-report.json");
+        StringBuilder gateFileErr = new StringBuilder();
+        int gateFileCode = Main.run(new String[] {"gate", jfr.toString(), "--format", "json", "-o", jsonFile.toString()},
+                new StringBuilder(), gateFileErr);
+        assertEquals(1, gateFileCode);
+        assertTrue(Files.readString(jsonFile).startsWith("{"), Files.readString(jsonFile));
+        assertTrue(gateFileErr.toString().contains("gate: FAIL"), gateFileErr.toString());
 
         // Opt-out: --allow-starvation volta ao comportamento antigo (imprime o relatorio, exit 0).
         StringBuilder allowed = new StringBuilder();
