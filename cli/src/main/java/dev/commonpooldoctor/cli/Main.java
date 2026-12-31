@@ -149,6 +149,11 @@ public final class Main {
                 if (opts.output == null) out.append(line);
                 else textAppend(opts, line);
             }
+            if (Report.gateDegraded(result.analysis)) {
+                failed = true;
+                String line = "FAIL  " + Report.gateDegradedReason(result.analysis) + "\n";
+                if (opts.output == null) out.append(line); else textAppend(opts, line);
+            }
             String tail = failed ? "gate: FAIL\n" : "gate: PASS\n";
             if (opts.output == null) out.append(tail); else textAppend(opts, tail);
             code = failed ? 1 : 0;

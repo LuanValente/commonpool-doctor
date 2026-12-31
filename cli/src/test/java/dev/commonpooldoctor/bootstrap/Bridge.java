@@ -32,4 +32,25 @@ public final class Bridge {
     public static void exit() {
         TaskListenerImpl.emit();
     }
+
+    /** Thread worker com sleep periodico do agente (sleepQuietly), sem contencao real. */
+    public static Thread startWorkerWithIdle() {
+        Thread t = new Thread(Bridge::runWorkerWithIdle, "ForkJoinPool.commonPool-worker-1");
+        t.start();
+        return t;
+    }
+
+    public static void runWorkerWithIdle() {
+        long startMs = System.currentTimeMillis();
+        long startNs = System.nanoTime();
+        TaskListenerImpl.sleepQuietly();
+        long durationNanos = System.nanoTime() - startNs;
+        CpDTaskExecEvent ev = new CpDTaskExecEvent();
+        ev.taskClass = "demo.Idle$$Lambda";
+        ev.poolKind = 0;
+        ev.startEpochMillis = startMs;
+        ev.durationNanos = durationNanos;
+        ev.sample = false;
+        ev.commit();
+    }
 }

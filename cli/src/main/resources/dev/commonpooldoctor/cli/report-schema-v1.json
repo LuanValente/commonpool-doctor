@@ -144,6 +144,18 @@
         "agentInternalBlockedMs": {
           "type": "integer"
         },
+        "agentInternalIdleEvents": {
+          "type": "integer"
+        },
+        "agentInternalIdleBlockedMs": {
+          "type": "integer"
+        },
+        "agentInternalContentionEvents": {
+          "type": "integer"
+        },
+        "agentInternalContentionBlockedMs": {
+          "type": "integer"
+        },
         "totalBlockEvents": {
           "type": "integer"
         },
@@ -260,6 +272,9 @@
               }
             }
           },
+          "primitiveFrame": {
+            "type": ["string", "null"]
+          },
           "stacks": {
             "type": "array",
             "items": {
@@ -281,6 +296,9 @@
                 },
                 "totalMs": {
                   "type": "integer"
+                },
+                "primitiveFrame": {
+                  "type": ["string", "null"]
                 },
                 "frames": {
                   "type": "array",
@@ -401,6 +419,9 @@
           },
           "requiredBlockedWorkers": {
             "type": "integer"
+          },
+          "blockedRatio": {
+            "type": "number"
           }
         }
       }

@@ -1,5 +1,6 @@
 package dev.commonpooldoctor.cli;
 
+import dev.commonpooldoctor.CpDAgentInfoEvent;
 import dev.commonpooldoctor.CpDTaskExecEvent;
 import dev.commonpooldoctor.bootstrap.Bridge;
 import jdk.jfr.Recording;
@@ -73,6 +74,51 @@ final class NoContextAttributionTest {
             r.enable(CpDTaskExecEvent.class).withoutThreshold();
             r.start();
             Thread worker = Bridge.startWorkerWithEmit();
+            worker.join();
+            r.stop();
+        }
+        return out;
+    }
+
+    private static Path recordIdleAgentDump(Path dir) throws Exception {
+        Path out = dir.resolve("agent-idle-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
+            r.start();
+            Thread worker = Bridge.startWorkerWithIdle();
+            worker.join();
+            r.stop();
+        }
+        return out;
+    }
+
+    private static Path recordTaskModeOffDump(Path dir) throws Exception {
+        Path out = dir.resolve("event-mode-off-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDAgentInfoEvent.class).withoutThreshold();
+            r.start();
+            CpDAgentInfoEvent info = new CpDAgentInfoEvent();
+            info.taskEventMode = "off";
+            info.blockThresholdMs = 10L;
+            info.taskMinDurationMs = 10L;
+            info.poolScope = "common";
+            info.parallelism = 4;
+            info.poolSize = 4;
+            info.commit();
+            Thread worker = new Thread(() -> {
+                try {
+                    Thread.sleep(80L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }, WORKER);
+            worker.start();
             worker.join();
             r.stop();
         }
@@ -209,11 +255,16 @@ final class NoContextAttributionTest {
         assertTrue(text.contains("<sem-contexto>"));
         assertTrue(text.contains("  Thread.sleep em "), text);
         assertTrue(text.contains("fakeRemoteCall ("), text);
+        assertTrue(text.contains("primitivo: "), text);
         assertTrue(text.contains(", chamado por "), text);
         assertTrue(text.contains("tarefa: " + WORKER + ", "));
         assertEquals(1, agg.stacks.size());
         Report.StackAgg only = agg.stacks.values().iterator().next();
         assertTrue(only.signature.contains("fakeRemoteCall ("), only.signature);
+        assertNotNull(only.primitiveFrame);
+        // JDK 21 registra o frame real do sleep como java.lang.Thread.afterSleep.
+        assertTrue(only.primitiveFrame.startsWith("java.lang.Thread."), only.primitiveFrame);
+        assertFalse(only.primitiveFrame.contains("fakeRemoteCall"), only.primitiveFrame);
         assertNotNull(only.callerFrame);
         assertTrue(only.callerFrame.method.contains("recordDump"), only.callerFrame.method);
         assertTrue(text.contains("Eventos com contexto .................. 0"));
@@ -245,6 +296,7 @@ final class NoContextAttributionTest {
         assertTrue(json.contains("\"taskStartEpochMs\": "));
         assertTrue(json.contains("\"topFrame\": {\"class\": "));
         assertTrue(json.contains("\"callerFrame\": {\"class\": "));
+        assertTrue(json.contains("\"primitiveFrame\": \""));
         assertTrue(json.contains("\"method\": \"fakeRemoteCall\""));
         assertTrue(json.contains("\"noContextEvents\": 1"));
         assertTrue(json.contains("\"confidence\": \"none\""));
@@ -290,6 +342,8 @@ final class NoContextAttributionTest {
         assertEquals(0L, a.attributedEvents);
         assertEquals(0L, a.taskEvents, "contencao interna do agente nao e L2 real");
         assertEquals(1L, a.agentInternalEvents);
+        assertEquals(0L, a.agentInternalIdleEvents);
+        assertEquals(1L, a.agentInternalContentionEvents);
         assertTrue(a.agentInternalNanos >= 80_000_000L);
         assertTrue(a.endpoints.isEmpty());
         assertTrue(a.requests.isEmpty());
@@ -300,6 +354,8 @@ final class NoContextAttributionTest {
         assertEquals(0, code);
         String text = out.toString();
         assertTrue(text.contains("Eventos internos do agente ............ 1 (fora do gate)"), text);
+        assertTrue(text.contains("internos ociosos (sleep periodico) .. 0 / 0 ms"), text);
+        assertTrue(text.contains("internos contencao real ............. 1 / "), text);
         assertTrue(text.contains("Eventos sem contexto (tarefa+stack) ... 0"), text);
         assertTrue(text.contains("Eventos de bloqueio (>= 25 ms) ........ 0"), text);
         assertFalse(text.contains("<sem-contexto>"), text);
@@ -318,7 +374,49 @@ final class NoContextAttributionTest {
         String json = jsonOut.toString();
         assertTrue(json.contains("\"agentInternalEvents\": 1"), json);
         assertTrue(json.contains("\"agentInternalBlockedMs\": "));
+        assertTrue(json.contains("\"agentInternalIdleEvents\": 0"), json);
+        assertTrue(json.contains("\"agentInternalContentionEvents\": 1"), json);
         assertFalse(json.contains("<sem-contexto>"));
+    }
+
+    @Test
+    void idleAgentSleepIsSeparatedFromContention(@TempDir Path dir) throws Exception {
+        Path jfr = recordIdleAgentDump(dir);
+        Report.Analysis a = analyze(jfr);
+        assertEquals(1L, a.agentInternalEvents);
+        assertEquals(1L, a.agentInternalIdleEvents);
+        assertEquals(0L, a.agentInternalContentionEvents);
+        assertTrue(a.agentInternalIdleNanos >= 80_000_000L);
+        assertTrue(a.unattributed.isEmpty());
+
+        StringBuilder jsonOut = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25",
+                "--format", "json"}, jsonOut, new StringBuilder()));
+        String json = jsonOut.toString();
+        assertTrue(json.contains("\"agentInternalIdleEvents\": 1"), json);
+        assertTrue(json.contains("\"agentInternalContentionEvents\": 0"), json);
+        assertTrue(json.contains("\"agentInternalEvents\": 1"), json);
+    }
+
+    @Test
+    void gateFailsSafelyWhenTaskEventsAreOffAndBlockingExists(@TempDir Path dir) throws Exception {
+        Path jfr = recordTaskModeOffDump(dir);
+        Report.Analysis a = analyze(jfr);
+        assertEquals(1L, a.unattributed.size());
+        assertEquals(0L, a.attributedEvents + a.taskEvents);
+        assertTrue(Report.gateDegraded(a));
+
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(1, gateCode, gateOut.toString());
+        assertTrue(gateOut.toString().contains("FAIL  task.eventMode=off"), gateOut.toString());
+        assertTrue(gateOut.toString().contains("gate: FAIL"), gateOut.toString());
+
+        StringBuilder reportOut = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25"},
+                reportOut, new StringBuilder()));
+        assertTrue(reportOut.toString().contains("task.eventMode=off"), reportOut.toString());
     }
 
     @Test

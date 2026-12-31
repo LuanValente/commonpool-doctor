@@ -71,12 +71,36 @@ final class StarvationConfirmationTest {
         assertTrue(json.contains("\"confirmed\": true"), json);
         assertTrue(json.contains("\"blockedWorkers\": 2"), json);
         assertTrue(json.contains("\"requiredBlockedWorkers\": 2"), json);
+        assertTrue(json.contains("\"blockedRatio\": 0.6667"), json);
 
         StringBuilder text = new StringBuilder();
         assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--explain"}, text, new StringBuilder()));
         assertTrue(text.toString().contains("confirmado"), text.toString());
         assertTrue(text.toString().contains("confirmados 1"), text.toString());
         assertTrue(text.toString().contains("starvation: episodio do sampler e candidato"), text.toString());
+    }
+
+    @Test
+    void calibratedThresholdUsesTwoThirdsRule() {
+        assertEquals(0, Report.requiredBlockedWorkers(1));
+        assertEquals(1, Report.requiredBlockedWorkers(2));
+        assertEquals(2, Report.requiredBlockedWorkers(3));
+        assertEquals(3, Report.requiredBlockedWorkers(4));
+        assertEquals(4, Report.requiredBlockedWorkers(5));
+        assertEquals(4, Report.requiredBlockedWorkers(6));
+        assertEquals(5, Report.requiredBlockedWorkers(7));
+    }
+
+    @Test
+    void confirmsSixWorkersWithFourBlocked(@TempDir Path dir) throws Exception {
+        Path jfr = record(dir, 6, 4);
+        StringBuilder out = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--format", "json"}, out, new StringBuilder()));
+        String json = out.toString();
+        assertTrue(json.contains("\"starvationConfirmed\": 1"), json);
+        assertTrue(json.contains("\"blockedWorkers\": 4"), json);
+        assertTrue(json.contains("\"requiredBlockedWorkers\": 4"), json);
+        assertTrue(json.contains("\"blockedRatio\": 0.6667"), json);
     }
 
     @Test
