@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,6 +82,11 @@ final class StarvationConfirmationTest {
         assertTrue(text.toString().contains("confirmado"), text.toString());
         assertTrue(text.toString().contains("confirmados 1"), text.toString());
         assertTrue(text.toString().contains("starvation: episodio do sampler e candidato"), text.toString());
+
+        StringBuilder gate = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString()}, gate, new StringBuilder());
+        assertEquals(1, gateCode, gate.toString());
+        assertTrue(gate.toString().contains("workers 2/2 (fonte jfr-overlap, sem request context)"), gate.toString());
     }
 
     /**
@@ -150,6 +156,8 @@ final class StarvationConfirmationTest {
         assertTrue(j.contains("\"samples\": 10"), j);
         assertTrue(j.contains("\"blockedSamples\": 9"), j);
         assertTrue(j.contains("\"blockedThreadCount\": 2"), j);
+        assertTrue(j.contains("\"blockedWorkers\": 0"), j);
+        assertTrue(j.contains("\"blockedRatio\": 0.6667"), j);
         assertTrue(j.contains("\"confirmationSource\": \"sampler\""), j);
         assertTrue(j.contains("\"blockedStacks\": [\"ForkJoinPool.commonPool-worker-1|"), j);
         assertTrue(j.contains("\"confidence\": \"task\""), j);
@@ -159,6 +167,7 @@ final class StarvationConfirmationTest {
         assertEquals(0, Main.run(new String[] {"report", jfr.toString()}, text, new StringBuilder()));
         String t = text.toString();
         assertTrue(t.contains("fonte=sampler"), t);
+        assertTrue(t.contains("workersBloqueados=2/2 (razao 0.67)"), t);
         assertTrue(t.contains("sem-contexto-de-request"), t);
         assertTrue(t.contains("Tarefas parciais (em andamento)"), t);
         assertTrue(t.contains("parcial(is) CpDTaskStart"), t);
@@ -205,6 +214,127 @@ final class StarvationConfirmationTest {
         assertTrue(explicit.toString().contains("gate: PASS"), explicit.toString());
     }
 
+    /** Bloqueio real em monitor: deve contar como evidencia e impedir sintetico do sampler. */
+    private static void realMonitorBlock(Object lock) {
+        synchronized (lock) {
+            try {
+                lock.wait(250);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static Path recordSamplerWithRealMonitorWait(Path dir) throws Exception {
+        Path out = dir.resolve("sampler-real-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDTaskStartEvent.class).withoutThreshold();
+            r.enable("jdk.JavaMonitorWait").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            long startMs = System.currentTimeMillis();
+            final long taskStart = startMs;
+            final Object lock = new Object();
+            Thread worker = new Thread(() -> {
+                CpDTaskStartEvent s = new CpDTaskStartEvent();
+                s.taskClass = "demo.WaitTask";
+                s.poolKind = 0;
+                s.startEpochMillis = taskStart;
+                s.commit();
+                realMonitorBlock(lock);
+            }, "ForkJoinPool.commonPool-worker-1");
+            worker.start();
+            Thread.sleep(60);
+            CpDStarvationEvent ev = new CpDStarvationEvent();
+            ev.startEpochMillis = startMs;
+            ev.durationMillis = 400;
+            ev.kind = 0;
+            ev.parallelism = 3;
+            ev.poolSize = 3;
+            ev.activeAtPeak = 1;
+            ev.runningAtPeak = 0;
+            ev.samples = 10;
+            ev.blockedSamples = 9;
+            ev.blockedThreadCount = 2;
+            ev.requiredBlockedWorkers = 2;
+            ev.blockedStacks = "ForkJoinPool.commonPool-worker-1|java.lang.Thread.sleep:-2 <- demo.SleepTask.run:10";
+            ev.commit();
+            worker.join();
+            Thread.sleep(30);
+            r.stop();
+        }
+        return out;
+    }
+
+    @Test
+    void candidateWithBlockedStacksDoesNotSynthesizeBlock(@TempDir Path dir) throws Exception {
+        Path out = dir.resolve("sampler-cand-stacks-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable(CpDTaskStartEvent.class).withoutThreshold();
+            r.enable(CpDStarvationEvent.class).withoutThreshold();
+            r.start();
+            long startMs = System.currentTimeMillis();
+            final long taskStart = startMs;
+            Thread worker = new Thread(() -> {
+                CpDTaskStartEvent s = new CpDTaskStartEvent();
+                s.taskClass = "demo.SleepTask";
+                s.poolKind = 0;
+                s.startEpochMillis = taskStart;
+                s.commit();
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }, "ForkJoinPool.commonPool-worker-1");
+            worker.start();
+            Thread.sleep(60);
+            CpDStarvationEvent ev = new CpDStarvationEvent();
+            ev.startEpochMillis = startMs;
+            ev.durationMillis = 400;
+            ev.kind = 1;
+            ev.parallelism = 3;
+            ev.poolSize = 3;
+            ev.samples = 10;
+            ev.blockedSamples = 7; // 70% < 80% -> candidato
+            ev.blockedThreadCount = 2;
+            ev.requiredBlockedWorkers = 2;
+            ev.blockedStacks = "ForkJoinPool.commonPool-worker-1|java.lang.Thread.sleep:-2 <- demo.SleepTask.run:10";
+            ev.commit();
+            worker.join();
+            Thread.sleep(30);
+            r.stop();
+        }
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", out.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
+        assertTrue(j.contains("\"starvationCandidates\": 1"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
+        assertTrue(j.contains("\"noRequestContextEvents\": 0"), j);
+        assertFalse(j.contains("\"confidence\": \"task\""), j);
+        assertFalse(j.contains("\"signature\": \"demo.SleepTask.run"), j);
+    }
+
+    @Test
+    void realBlockOnWorkerPreventsSyntheticBlock(@TempDir Path dir) throws Exception {
+        Path jfr = recordSamplerWithRealMonitorWait(dir);
+        StringBuilder json = new StringBuilder();
+        assertEquals(0, Main.run(new String[] {"report", jfr.toString(), "--format", "json"}, json, new StringBuilder()));
+        String j = json.toString();
+        assertTrue(j.contains("\"starvationConfirmed\": 1"), j);
+        assertTrue(j.contains("\"confirmationSource\": \"sampler\""), j);
+        assertTrue(j.contains("\"blockedWorkers\": 1"), j);
+        assertTrue(j.contains("\"blockedThreadCount\": 2"), j);
+        assertTrue(j.contains("realMonitorBlock"), j);
+        assertFalse(j.contains("\"signature\": \"demo.SleepTask.run"), j);
+        assertTrue(j.contains("\"events\": 1"), j);
+    }
+
     @Test
     void samplerSamplesRuleDoesNotConfirmWithoutSustainedSamples(@TempDir Path dir) throws Exception {
         Path out = dir.resolve("sampler-cand-" + System.nanoTime() + ".jfr");
@@ -234,6 +364,36 @@ final class StarvationConfirmationTest {
         String j = json.toString();
         assertTrue(j.contains("\"starvationConfirmed\": 0"), j);
         assertTrue(j.contains("\"confirmationSource\": \"none\""), j);
+    }
+
+    @Test
+    void mergeEpisodesMergesPromotedKindAtSameStart() {
+        Report.StarvationEpisode partial = new Report.StarvationEpisode();
+        partial.startMs = 1_000L;
+        partial.durationMs = 100L;
+        partial.kind = 1;
+        partial.samples = 5;
+        partial.blockedSamples = 4;
+        partial.blockedThreadCount = 2;
+        partial.blockedStacks = "ForkJoinPool.commonPool-worker-1|a";
+        Report.StarvationEpisode full = new Report.StarvationEpisode();
+        full.startMs = 1_000L;
+        full.durationMs = 400L;
+        full.kind = 0;
+        full.samples = 10;
+        full.blockedSamples = 9;
+        full.blockedThreadCount = 2;
+        full.blockedStacks = "ForkJoinPool.commonPool-worker-2|b";
+        List<Report.StarvationEpisode> merged = Report.mergeEpisodes(List.of(partial, full));
+        assertEquals(1, merged.size());
+        Report.StarvationEpisode ep = merged.get(0);
+        assertEquals(0, ep.kind);
+        assertEquals(400L, ep.durationMs);
+        assertEquals(10, ep.samples);
+        assertEquals(9, ep.blockedSamples);
+        assertEquals(2, ep.blockedThreadCount);
+        assertTrue(ep.blockedStacks.contains("worker-1"));
+        assertTrue(ep.blockedStacks.contains("worker-2"));
     }
 
     @Test

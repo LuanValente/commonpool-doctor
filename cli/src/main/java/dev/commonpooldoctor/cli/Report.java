@@ -119,11 +119,11 @@ final class Report {
         boolean partial;
         /** Confirmado por eventos: >= requiredBlockedWorkers workers distintos bloqueados sobrepostos ao episodio. */
         boolean confirmed;
-        /** Workers distintos com evento de bloqueio JFR (nao ocioso) sobreposto ao episodio. */
+        /** Workers distintos com evento de bloqueio JFR real (nao ocioso) sobreposto ao episodio. */
         int blockedWorkers;
         /** Minimo de workers bloqueados exigido para confirmar: max(1, min(p-1, ceil(2p/3))) para p >= 2. */
         int requiredBlockedWorkers;
-        /** Razao blockedWorkers / parallelism (0.0 quando parallelism desconhecido). */
+        /** Razao entre workers bloqueados efetivos (pico do sampler quando fonte sampler; senao blockedWorkers) e parallelism. */
         double blockedRatio;
         /** Total de amostras do episodio no sampler (0 = agente antigo/sem amostras). */
         int samples;
@@ -137,6 +137,15 @@ final class Report {
         String confirmationSource = "none";
         /** Contexto de request nos bloqueios sobrepostos: "present" ou "none". */
         String requestContext = "none";
+
+        /** Workers bloqueados efetivos para exibicao/gate: pico do sampler na fonte sampler; senao JFR real. */
+        int effectiveBlockedWorkers() {
+            return "sampler".equals(confirmationSource) ? blockedThreadCount : blockedWorkers;
+        }
+
+        double effectiveBlockedRatio(int parallelism) {
+            return parallelism > 0 ? (double) effectiveBlockedWorkers() / (double) parallelism : 0.0;
+        }
     }
 
     private static final Set<String> BLOCK_EVENTS = Set.of(
@@ -459,11 +468,13 @@ final class Report {
                 .thenComparingLong(b -> b.startMs)
                 .thenComparingLong(b -> b.endMs));
 
-        // Episodios: parciais do mesmo inicio viram um so; blocos sinteticos do sampler
-        // (sleep em andamento sem evento JFR) entram antes da atribuicao L2.
+        // Episodios: parciais do mesmo inicio viram um so. A confirmacao olha SOMENTE
+        // eventos JFR reais (nunca sinteticos); blocos sinteticos do sampler entram
+        // depois, apenas para episodios confirmados pela fonte sampler.
         List<StarvationEpisode> episodes = mergeEpisodes(rawEpisodes);
         List<Block> realBlocks = new ArrayList<>(blocks);
-        addSyntheticSamplerBlocks(episodes, tasks, realBlocks, blocks, recEndMs, recEndNanos);
+        confirmEpisodes(episodes, realBlocks, info, tasks);
+        addSyntheticSamplerBlocks(episodes, tasks, realBlocks, blocks);
         blocks.sort(Comparator.comparingLong((Block b) -> b.threadId)
                 .thenComparingLong(b -> b.startMs)
                 .thenComparingLong(b -> b.endMs));
@@ -680,7 +691,10 @@ final class Report {
         }
         long unattributedNanosTotal = 0L;
         for (Block b : unattributed) { unattributedNanosTotal += b.durationNanos; }
-        confirmEpisodes(episodes, blocks, info, tasks);
+        // requestContext e recalculado com os blocos finais (reais + sinteticos de episodios confirmados).
+        for (StarvationEpisode ep : episodes) {
+            ep.requestContext = episodeHasRequestContext(ep, blocks, tasks) ? "present" : "none";
+        }
         Analysis analysis = new Analysis();
         analysis.files = files; analysis.opts = opts; analysis.info = info; analysis.tasks = tasks;
         analysis.endpoints = endpoints; analysis.requests = requests;
@@ -852,14 +866,18 @@ final class Report {
     /**
      * Blocos sinteticos a partir das assinaturas de pilha do sampler: cobrem sleeps/esperas
      * em andamento que nunca geraram evento JFR (processo morto no meio). So sintetiza para
-     * worker com tarefa parcial sobreposta e sem Thread.sleep JFR real sobreposto.
+     * episodio CONFIRMADO com fonte sampler (candidato nunca vira bloco) e worker com tarefa
+     * parcial sobreposta e sem NENHUM bloco JFR real nao ocioso sobreposto ao episodio.
      */
     private static void addSyntheticSamplerBlocks(List<StarvationEpisode> episodes, List<Task> tasks,
-            List<Block> realBlocks, List<Block> out, long recordingEndMs, long recordingEndNanos) {
+            List<Block> realBlocks, List<Block> out) {
         if (episodes == null || episodes.isEmpty()) {
             return;
         }
         for (StarvationEpisode ep : episodes) {
+            if (!ep.confirmed || !"sampler".equals(ep.confirmationSource)) {
+                continue;
+            }
             if (ep.blockedStacks == null || ep.blockedStacks.isEmpty()) {
                 continue;
             }
@@ -900,7 +918,7 @@ final class Report {
                 if (partial == null) {
                     continue;
                 }
-                if (hasRealSleepBlock(realBlocks, worker, epStart, epEnd)) {
+                if (hasRealBlock(realBlocks, worker, epStart, epEnd)) {
                     continue;
                 }
                 long s = Math.max(epStart, partial.startMs);
@@ -940,12 +958,16 @@ final class Report {
         }
     }
 
-    private static boolean hasRealSleepBlock(List<Block> realBlocks, String worker, long epStart, long epEnd) {
+    /**
+     * Ha bloco JFR real (qualquer tipo de bloqueio, nao ocioso) do mesmo worker sobreposto
+     * ao episodio? Se sim, a evidencia real ja existe e nao se sintetiza nada para o worker.
+     */
+    private static boolean hasRealBlock(List<Block> realBlocks, String worker, long epStart, long epEnd) {
         if (realBlocks == null) {
             return false;
         }
         for (Block b : realBlocks) {
-            if (!"jdk.ThreadSleep".equals(b.kind) || b.idleWait) {
+            if (b.idleWait) {
                 continue;
             }
             if (b.threadName == null || !b.threadName.equals(worker)) {
@@ -1581,7 +1603,7 @@ final class Report {
                         .append(" parallelism=").append(ep.parallelism)
                         .append(" poolSize=").append(ep.poolSize);
                 if (ep.partial) sb.append(" partial");
-                sb.append(" workersBloqueados=").append(ep.blockedWorkers).append("/").append(ep.requiredBlockedWorkers)
+                sb.append(" workersBloqueados=").append(ep.effectiveBlockedWorkers()).append("/").append(ep.requiredBlockedWorkers)
                         .append(String.format(Locale.ROOT, " (razao %.2f)", ep.blockedRatio))
                         .append(" samples=").append(ep.blockedSamples).append("/").append(ep.samples)
                         .append(" pico=").append(ep.blockedThreadCount)
@@ -1727,7 +1749,10 @@ final class Report {
             if (!out.isEmpty()) {
                 StarvationEpisode last = out.get(out.size() - 1);
                 long lastEnd = last.startMs + last.durationMs;
-                if (e.startMs <= lastEnd && e.kind == last.kind) {
+                // Parciais do mesmo episodio compartilham startMs, mas o sampler pode promover
+                // SATURATED (1) -> BLOCKED_ALL (0) no meio: funde tambem por start igual.
+                if (e.startMs <= lastEnd && (e.kind == last.kind || e.startMs == last.startMs)) {
+                    last.kind = Math.min(last.kind, e.kind);
                     if (e.startMs + e.durationMs > lastEnd) {
                         last.durationMs = e.startMs + e.durationMs - last.startMs;
                     }
@@ -1748,12 +1773,14 @@ final class Report {
     }
 
     /**
-     * Confirmacao por eventos (D-22): um episodio candidato do sampler so vira
-     * confirmado quando eventos de bloqueio JFR (nao ociosos) de pelo menos
-     * {@code parallelism - 1} workers distintos do commonPool se sobrepoem a
-     * janela do episodio. Eventos de qualquer camada contam (nivel 1, nivel 2 ou
-     * nao atribuido): a confirmacao olha o fato de o worker estar bloqueado, nao
-     * a atribuicao. Nunca altera gate nem buckets.
+     * Confirmacao do episodio (D-33/D-34): com amostras do sampler, exige >= 80% das
+     * amostras com bloqueio sustentado e pico >= requiredBlockedWorkers (fonte sampler,
+     * sem fallback JFR). Sem amostras (agente antigo), exige eventos de bloqueio JFR
+     * reais (nao ociosos) de >= requiredBlockedWorkers workers distintos do commonPool
+     * sobrepostos a janela do episodio (fonte jfr-overlap). Blocos sinteticos nunca
+     * participam da confirmacao. Eventos de qualquer camada contam no fallback (nivel 1,
+     * nivel 2 ou nao atribuido): a confirmacao olha o fato de o worker estar bloqueado,
+     * nao a atribuicao. Nunca altera gate nem buckets.
      */
     static void confirmEpisodes(List<StarvationEpisode> episodes, List<Block> blocks, AgentInfo info) {
         confirmEpisodes(episodes, blocks, info, null);
@@ -1784,7 +1811,6 @@ final class Report {
                 }
             }
             e.blockedWorkers = workers.size();
-            e.blockedRatio = parallelism > 0 ? (double) e.blockedWorkers / (double) parallelism : 0.0;
             if (e.samples > 0) {
                 // Confirmacao sustentada pelo sampler: >= 80% das amostras com >= required
                 // workers bloqueados e pico >= required. Sem fallback JFR quando ha amostras.
@@ -1797,6 +1823,7 @@ final class Report {
                 e.confirmed = required > 0 && e.blockedWorkers >= required;
                 e.confirmationSource = e.confirmed ? "jfr-overlap" : "none";
             }
+            e.blockedRatio = e.effectiveBlockedRatio(parallelism);
             e.requestContext = episodeHasRequestContext(e, blocks, tasks) ? "present" : "none";
         }
     }
@@ -1819,7 +1846,8 @@ final class Report {
                 if (t.threadId != b.threadId || !t.hasSnapshot()) {
                     continue;
                 }
-                if (t.endMs < epStart || t.startMs > epEnd) {
+                // Mesmo criterio de atribuicao: o INICIO do bloco dentro da tarefa (tol. 10 ms).
+                if (b.startMs < t.startMs - 10L || b.startMs > t.endMs + 10L) {
                     continue;
                 }
                 return true;
@@ -2271,7 +2299,7 @@ final class Report {
                 }
                 if (n++ > 0) sb.append("; ");
                 sb.append(kindName(e.kind)).append(' ').append(e.durationMs).append(" ms, workers ")
-                        .append(e.blockedThreadCount).append('/').append(e.requiredBlockedWorkers)
+                        .append(e.effectiveBlockedWorkers()).append('/').append(e.requiredBlockedWorkers)
                         .append(" (fonte ").append(e.confirmationSource);
                 if ("none".equals(e.requestContext)) {
                     sb.append(", sem request context");
