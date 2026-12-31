@@ -262,9 +262,14 @@ final class NoContextAttributionTest {
         Report.StackAgg only = agg.stacks.values().iterator().next();
         assertTrue(only.signature.contains("fakeRemoteCall ("), only.signature);
         assertNotNull(only.primitiveFrame);
-        // JDK 21 registra o frame real do sleep como java.lang.Thread.afterSleep.
-        assertTrue(only.primitiveFrame.startsWith("java.lang.Thread."), only.primitiveFrame);
-        assertFalse(only.primitiveFrame.contains("fakeRemoteCall"), only.primitiveFrame);
+        // JDK 17/21 registram o frame real do sleep (java.lang.Thread.afterSleep/sleep);
+        // no JDK 25 o JFR nao grava frames de Thread.sleep na stack do ThreadSleep, entao o
+        // primitivo passa a ser o proprio frame de aplicacao do topo (comportamento do JDK).
+        boolean jdkSleepFrame = only.primitiveFrame.startsWith("java.lang.Thread.");
+        assertTrue(jdkSleepFrame
+                || only.primitiveFrame.startsWith(only.topFrame.className + "." + only.topFrame.method + "("),
+                only.primitiveFrame);
+        assertFalse(only.primitiveFrame.contains("commonpooldoctor.agent"), only.primitiveFrame);
         assertNotNull(only.callerFrame);
         assertTrue(only.callerFrame.method.contains("recordDump"), only.callerFrame.method);
         assertTrue(text.contains("Eventos com contexto .................. 0"));
