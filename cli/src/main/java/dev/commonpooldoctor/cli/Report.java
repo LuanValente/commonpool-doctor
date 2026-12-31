@@ -890,7 +890,7 @@ final class Report {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"schemaVersion\": \"1\",\n");
-        sb.append("  \"tool\": {\"name\": \"commonpool-doctor\", \"version\": \"").append(Main.VERSION).append("\"},\n");
+        sb.append("  \"tool\": {\"name\": \"commonpool-doctor\", \"version\": \"").append(Main.version()).append("\"},\n");
         sb.append("  \"generatedAt\": \"").append(DateTimeFormatter.ISO_INSTANT.format(Instant.now())).append("\",\n");
         sb.append("  \"files\": [");
         for (int i = 0; i < a.files.size(); i++) {

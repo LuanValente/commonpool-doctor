@@ -13,9 +13,24 @@ import java.util.List;
  * 3 nao e JFR, 4 JFR sem eventos CpD*. Mensagens de erro: 1 linha, sem stack.
  */
 public final class Main {
-    static final String VERSION = "0.2.0-SNAPSHOT";
+    // fallback so para execucao por classpath de classes (dev/testes);
+    // no JAR empacotado vale Implementation-Version do manifesto.
+    static final String FALLBACK_VERSION = "0.3.0-SNAPSHOT";
 
     private Main() {}
+
+    /** Le a versao do manifesto do JAR; usa a constante so fora do JAR. */
+    static String version() {
+        try {
+            String v = Main.class.getPackage().getImplementationVersion();
+            if (v != null && !v.isBlank()) {
+                return v;
+            }
+        } catch (Throwable ignored) {
+            // usa fallback
+        }
+        return FALLBACK_VERSION;
+    }
 
     public static void main(String[] args) {
         int code = run(args, System.out, System.err);
@@ -28,7 +43,7 @@ public final class Main {
         if (!rest.isEmpty() && !rest.get(0).startsWith("-")) command = rest.remove(0);
         try {
             switch (command) {
-                case "version" -> { out.append("commonpool-doctor ").append(VERSION).append("\n"); return 0; }
+                case "version" -> { out.append("commonpool-doctor ").append(version()).append("\n"); return 0; }
                 case "report" -> { return runReport(rest, out, err); }
                 case "gate" -> { return runGate(rest, out, err); }
                 case "merge" -> { return runMerge(rest, out, err); }
