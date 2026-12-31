@@ -2,6 +2,10 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e SemVer enquanto `0.y.z`.
 
+## [Não publicado] — develop (0.4.0-SNAPSHOT)
+
+Sem mudanças registradas ainda.
+
 ## [0.3.0] — 2026-12-31
 
 Release 0.3.0: consolida o trabalho de `develop` sobre o hotfix 0.2.1 — confiabilidade do sinal de starvation (evidência por amostras, sondagem periódica, `kind` por evidência), rede de segurança `jfr-simultaneous` no gate, integração de starvation no CI e correções da revisão por pares (D-33 a D-38).

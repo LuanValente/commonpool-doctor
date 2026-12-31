@@ -15,7 +15,7 @@ import java.util.List;
 public final class Main {
     // fallback so para execucao por classpath de classes (dev/testes);
     // no JAR empacotado vale Implementation-Version do manifesto.
-    static final String FALLBACK_VERSION = "0.3.0";
+    static final String FALLBACK_VERSION = "0.4.0-SNAPSHOT";
 
     private Main() {}
 
