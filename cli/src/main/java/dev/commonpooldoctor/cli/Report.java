@@ -17,10 +17,15 @@ import java.util.*;
  *
  * Join temporal exato do doc 06 secao 3: para cada evento de bloqueio dos
  * 8 tipos do JDK com duracao maior ou igual ao threshold efetivo, candidatos
- * sao CpDTaskExec da mesma thread cobrindo [inicio, fim] do bloqueio
- * (tolerancia de 1 ms nas bordas); vence o mais interno (maior startMs,
- * empate -> menor duracao, empate -> taskClass). Sem candidato ->
- * unattributed.outsideTask; candidato sem snapshot -> unattributed.noSnapshot.
+ * sao CpDTaskExec da mesma thread com o inicio do bloqueio dentro do
+ * intervalo da tarefa (tol. 10 ms); vence o mais interno (maior startMs,
+ * empate -> menor duracao, empate -> taskClass).
+ *
+ * Atribuicao em camadas (cada bloco recebe exatamente um nivel):
+ * 1) context: tarefa com snapshot (request/endpoint) -> endpoint e request, confianca alta;
+ * 2) task: tarefa sem snapshot -> endpoint "<sem-contexto>" + tarefa (thread + intervalo)
+ *    + top frame da pilha do evento de bloqueio, confianca media; nao conta em requests;
+ * 3) none: sem tarefa -> unattributed.outside-task, confianca nenhuma.
  * Tempo total e thread-time (soma das duracoes).
  */
 final class Report {
@@ -76,6 +81,8 @@ final class Report {
         Map<String, Long> discarded;
         long attributedEvents;
         long attributedNanos;
+        long taskEvents;
+        long taskNanos;
         long unattributedNanos;
         long thresholdMs;
         long minMs;
@@ -103,6 +110,20 @@ final class Report {
     private static final String TASK_EVENT = "dev.commonpooldoctor.CpDTaskExec";
     private static final String INFO_EVENT = "dev.commonpooldoctor.CpDAgentInfo";
     private static final String STARVATION_EVENT = "dev.commonpooldoctor.CpDStarvation";
+
+    /** Endpoint sintetico do nivel 2: tarefa casada, snapshot vazio. Nunca inventa endpoint real. */
+    static final String NO_CONTEXT_ENDPOINT = "<sem-contexto>";
+    static final String CONFIDENCE_CONTEXT = "context";
+    static final String CONFIDENCE_TASK = "task";
+    static final String CONFIDENCE_NONE = "none";
+
+    /** Primeiro frame fora de java.* / jdk.* da pilha do evento de bloqueio (fato do dump). */
+    static final class TopFrame {
+        String className;
+        String method;
+        String file;
+        int line = -1;
+    }
 
     private static final class Task {
         long threadId;
@@ -146,6 +167,10 @@ final class Report {
         long durationNanos;
         List<String> frames = List.of();
         String signature = "<sem stack>";
+        TopFrame topFrame;
+        String kindLabel() {
+            return labelOf(kind);
+        }
 
         long durationMs() {
             return durationNanos / 1_000_000L;
@@ -194,13 +219,46 @@ final class Report {
         String detectMode;
     }
 
-    private static final class EndpointAgg {
+    static final class EndpointAgg {
         String endpoint;
         long events;
         long blockedNanos;
         List<Long> eventMs = new ArrayList<>();
         Map<String, Long> perRequestNanos = new TreeMap<>();
         Map<String, StackAgg> stacks = new HashMap<>();
+        String confidence = CONFIDENCE_CONTEXT;
+        String taskThread;
+        long taskStartEpochMs;
+        long taskEndEpochMs;
+        String topKind;
+        TopFrame topFrame;
+        Map<String, TaskGroup> taskGroups = new HashMap<>();
+
+        /** Tarefa dominante do grupo <sem-contexto> (maior thread-time bloqueado). */
+        void pickDominantTask() {
+            TaskGroup best = null;
+            for (TaskGroup g : taskGroups.values()) {
+                if (best == null || g.nanos > best.nanos) {
+                    best = g;
+                }
+            }
+            if (best != null) {
+                taskThread = best.threadName;
+                taskStartEpochMs = best.startMs;
+                taskEndEpochMs = best.endMs;
+                topKind = best.kindLabel;
+                topFrame = best.topFrame;
+            }
+        }
+    }
+
+    private static final class TaskGroup {
+        String threadName;
+        long startMs;
+        long endMs;
+        long nanos;
+        String kindLabel;
+        TopFrame topFrame;
     }
 
     private static final class StackAgg {
@@ -208,9 +266,13 @@ final class Report {
         List<String> frames;
         long count;
         long blockedNanos;
+        String confidence = CONFIDENCE_CONTEXT;
+        String taskThread;
+        long taskStartEpochMs;
+        TopFrame topFrame;
     }
 
-    private static final class RequestAgg {
+    static final class RequestAgg {
         String requestId;
         String traceId;
         String endpoint;
@@ -302,6 +364,8 @@ final class Report {
         Map<String, Long> unattributedReasons = new TreeMap<>();
         long attributedEvents = 0L;
         long attributedNanos = 0L;
+        long taskEvents = 0L;
+        long taskNanos = 0L;
 
         for (Block block : blocks) {
             if (block.durationMs() < minMs) {
@@ -356,35 +420,68 @@ final class Report {
                 discarded.merge("outside-task", 1L, Long::sum);
                 continue;
             }
-            if (!best.hasSnapshot()) {
-                unattributed.add(block);
-                unattributedReasons.merge("no-snapshot", 1L, Long::sum);
-                continue;
-            }
-            String endpoint = best.endpointKey();
+            // Nivel 1 (context) x nivel 2 (task): a tarefa existe nos dois; o snapshot decide.
+            // Nivel 3 (none) ja foi tratado acima (best == null -> outside-task).
+            final boolean hasContext = best.hasSnapshot();
+            final String endpoint = hasContext ? best.endpointKey() : NO_CONTEXT_ENDPOINT;
             if (opts.endpointFilter != null
                     && !endpoint.toLowerCase(Locale.ROOT).contains(opts.endpointFilter.toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            attributedEvents++;
-            attributedNanos += block.durationNanos;
+            if (hasContext) {
+                attributedEvents++;
+                attributedNanos += block.durationNanos;
+            } else {
+                taskEvents++;
+                taskNanos += block.durationNanos;
+            }
+            final TopFrame blockTopFrame = block.topFrame;
+            final String blockKindLabel = block.kindLabel();
             EndpointAgg agg = endpoints.computeIfAbsent(endpoint, k -> {
                 EndpointAgg a = new EndpointAgg();
                 a.endpoint = endpoint;
+                a.confidence = hasContext ? CONFIDENCE_CONTEXT : CONFIDENCE_TASK;
                 return a;
             });
             agg.events++;
             agg.blockedNanos += block.durationNanos;
             agg.eventMs.add(block.durationMs());
-            agg.perRequestNanos.merge(best.requestKey(), block.durationNanos, Long::sum);
+            final Task blockTask = best;
+            if (!hasContext) {
+                String groupKey = blockTask.threadName + "@" + blockTask.startMs;
+                TaskGroup group = agg.taskGroups.computeIfAbsent(groupKey, k -> {
+                    TaskGroup g = new TaskGroup();
+                    g.threadName = blockTask.threadName;
+                    g.startMs = blockTask.startMs;
+                    g.endMs = blockTask.endMs;
+                    g.kindLabel = blockKindLabel;
+                    return g;
+                });
+                group.nanos += block.durationNanos;
+                if (group.topFrame == null) {
+                    group.topFrame = blockTopFrame;
+                }
+            }
             StackAgg stack = agg.stacks.computeIfAbsent(block.signature, k -> {
                 StackAgg s = new StackAgg();
                 s.signature = block.signature;
                 s.frames = block.frames;
+                s.confidence = hasContext ? CONFIDENCE_CONTEXT : CONFIDENCE_TASK;
                 return s;
             });
+            if (!hasContext && stack.topFrame == null) {
+                stack.taskThread = blockTask.threadName;
+                stack.taskStartEpochMs = blockTask.startMs;
+                stack.topFrame = blockTopFrame;
+            }
             stack.count++;
             stack.blockedNanos += block.durationNanos;
+
+            if (!hasContext) {
+                // Nivel 2 nao tem request nem endpoint real: fora de requestsAffected e das metricas por request.
+                continue;
+            }
+            agg.perRequestNanos.merge(blockTask.requestKey(), block.durationNanos, Long::sum);
 
             final Task attributedTask = best;
             final String attributedEndpoint = endpoint;
@@ -402,6 +499,9 @@ final class Report {
             }
         }
 
+        for (EndpointAgg agg : endpoints.values()) {
+            agg.pickDominantTask();
+        }
         long unattributedNanosTotal = 0L;
         for (Block b : unattributed) { unattributedNanosTotal += b.durationNanos; }
         List<StarvationEpisode> episodes = mergeEpisodes(rawEpisodes);
@@ -410,13 +510,16 @@ final class Report {
         analysis.endpoints = endpoints; analysis.requests = requests;
         analysis.unattributed = unattributed; analysis.unattributedReasons = unattributedReasons;
         analysis.discarded = discarded; analysis.attributedEvents = attributedEvents;
-        analysis.attributedNanos = attributedNanos; analysis.unattributedNanos = unattributedNanosTotal;
+        analysis.attributedNanos = attributedNanos;
+        analysis.taskEvents = taskEvents; analysis.taskNanos = taskNanos;
+        analysis.unattributedNanos = unattributedNanosTotal;
         analysis.thresholdMs = thresholdMs; analysis.minMs = minMs; analysis.poolScope = poolScope;
         analysis.episodes = episodes;
         String text = "json".equals(opts.format)
                 ? renderJson(analysis)
                 : render(files, opts, info, tasks, endpoints, requests, unattributed,
-                        unattributedReasons, discarded, attributedEvents, attributedNanos, thresholdMs, minMs, poolScope, episodes);
+                        unattributedReasons, discarded, attributedEvents, attributedNanos,
+                        taskEvents, taskNanos, thresholdMs, minMs, poolScope, episodes);
         return new Result(text, 0, analysis);
     }
 
@@ -528,7 +631,70 @@ final class Report {
         }
         b.frames = formatFrames(event);
         b.signature = signatureOf(b.frames);
+        b.topFrame = readTopFrame(event);
         return b;
+    }
+
+    /** Primeiro frame fora de java.* / jdk.* da pilha do evento de bloqueio. */
+    private static TopFrame readTopFrame(RecordedEvent event) {
+        try {
+            if (event.getStackTrace() == null) {
+                return null;
+            }
+            for (RecordedFrame frame : event.getStackTrace().getFrames()) {
+                String type = frame.getType();
+                if (type == null || isJdkFrame(type)) {
+                    continue;
+                }
+                String method = frame.getMethod() != null ? frame.getMethod().getName() : "<unknown>";
+                int line = frame.getLineNumber();
+                String className = type;
+                int slash = className.lastIndexOf('/');
+                if (slash >= 0) {
+                    className = className.substring(slash + 1);
+                }
+                String simple = className;
+                int dot = simple.lastIndexOf('.');
+                if (dot >= 0) {
+                    simple = simple.substring(dot + 1);
+                }
+                TopFrame f = new TopFrame();
+                f.className = className;
+                f.method = method;
+                f.line = line >= 0 ? line : -1;
+                f.file = line >= 0 ? simple + ".java" : null;
+                return f;
+            }
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    /** Rotulo do tipo de bloqueio para texto: jdk.ThreadSleep -> Thread.sleep. */
+    private static String labelOf(String kind) {
+        if (kind == null) {
+            return "";
+        }
+        String name = kind.startsWith("jdk.") ? kind.substring(4) : kind;
+        return switch (name) {
+            case "ThreadSleep" -> "Thread.sleep";
+            case "ThreadPark" -> "ThreadPark";
+            case "JavaMonitorEnter" -> "JavaMonitorEnter";
+            case "JavaMonitorWait" -> "JavaMonitorWait";
+            default -> name;
+        };
+    }
+
+    private static String topFrameText(TopFrame f) {
+        if (f == null) {
+            return "";
+        }
+        String frame = f.className + "." + f.method;
+        if (f.file != null) {
+            frame += " (" + f.file + ":" + f.line + ")";
+        }
+        return frame;
     }
 
     private static List<String> formatFrames(RecordedEvent event) {
@@ -628,6 +794,7 @@ final class Report {
             Map<String, EndpointAgg> endpoints, Map<String, RequestAgg> requests,
             List<Block> unattributed, Map<String, Long> unattributedReasons,
             Map<String, Long> discarded, long attributedEvents, long attributedNanos,
+            long taskEvents, long taskNanos,
             long thresholdMs, long minMs, String poolScope, List<StarvationEpisode> episodes) {
         StringBuilder sb = new StringBuilder();
         // 1. Cabecalho
@@ -679,12 +846,20 @@ final class Report {
         }
         sb.append("\nRESUMO\n");
         sb.append("Endpoints com bloqueio no pool ........ ").append(endpoints.size()).append("\n");
-        sb.append("Eventos de bloqueio (>= ").append(minMs).append(" ms) ........ ").append(attributedEvents).append("\n");
-        sb.append("Eventos de bloqueio vistos (total) .... ").append(attributedEvents + unattributed.size())
-                .append(" (atribuidos ").append(attributedEvents).append(" + nao atribuidos ").append(unattributed.size()).append(")\n");
-        sb.append("Thread-time bloqueado ................. ").append(attributedNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
+        // Niveis separados explicitamente: com contexto (nivel 1), sem contexto tarefa+stack (nivel 2) e nao atribuidos (nivel 3).
+        sb.append("Eventos com contexto .................. ").append(attributedEvents).append("\n");
+        sb.append("Eventos sem contexto (tarefa+stack) ... ").append(taskEvents).append("\n");
+        sb.append("Eventos de bloqueio (>= ").append(minMs).append(" ms) ........ ")
+                .append(attributedEvents + taskEvents).append("\n");
+        sb.append("Eventos de bloqueio vistos (total) .... ")
+                .append(attributedEvents + taskEvents + unattributed.size())
+                .append(" (com contexto ").append(attributedEvents)
+                .append(" + sem contexto ").append(taskEvents)
+                .append(" + nao atribuidos ").append(unattributed.size()).append(")\n");
+        sb.append("Thread-time bloqueado (contexto) ...... ").append(attributedNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
+        sb.append("Thread-time bloqueado (sem contexto) .. ").append(taskNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
         sb.append("Bloqueio por request (p95 / p99) ...... ").append(percentile(perRequestMs, 95)).append(" ms / ")
-                .append(percentile(perRequestMs, 99)).append(" ms\n");
+                .append(percentile(perRequestMs, 99)).append(" ms (contexto apenas)\n");
         sb.append("Requests afetados ..................... ").append(requests.size()).append("\n");
         sb.append("Episodios de starvation ............... ").append(episodes.size())
                 .append(" (BLOCKED_ALL ").append(countKind(episodes, 0)).append(", SATURATED ").append(countKind(episodes, 1)).append(")\n");
@@ -721,7 +896,22 @@ final class Report {
         // 4. Top stacks por endpoint
         sb.append("\nTOP STACKS POR ENDPOINT\n");
         for (EndpointAgg a : sortedEndpoints) {
-            sb.append(a.endpoint).append("\n");
+            if (CONFIDENCE_TASK.equals(a.confidence)) {
+                // Nivel 2: grupo proprio, separado dos endpoints com contexto.
+                sb.append(a.endpoint).append("  ").append(a.events).append(" eventos, ")
+                        .append(a.blockedNanos / 1_000_000L).append(" ms\n");
+                if (a.topFrame != null) {
+                    sb.append("  top stack: ").append(nz(a.topKind)).append(" em ")
+                            .append(topFrameText(a.topFrame)).append("\n");
+                }
+                if (a.taskThread != null) {
+                    sb.append("  tarefa: ").append(a.taskThread).append(", ")
+                            .append(timeOfDay(a.taskStartEpochMs)).append("-")
+                            .append(timeOfDay(a.taskEndEpochMs)).append("\n");
+                }
+            } else {
+                sb.append(a.endpoint).append("\n");
+            }
             List<StackAgg> stacks = new ArrayList<>(a.stacks.values());
             stacks.sort(Comparator.comparingLong((StackAgg s) -> s.blockedNanos).reversed()
                     .thenComparingLong(s -> s.count).reversed()
@@ -809,7 +999,7 @@ final class Report {
 
         // 8. Observacoes
         sb.append("\nOBSERVACOES\n");
-        List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents);
+        List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents, taskEvents);
         if (observations.isEmpty()) {
             sb.append("(nenhuma)\n");
         } else {
@@ -822,10 +1012,14 @@ final class Report {
             sb.append("\nEXPLAIN\n");
             sb.append("regra: bloqueio atribuido a tarefa da mesma thread em que o INICIO do bloqueio cai dentro do intervalo da tarefa (tol. 10 ms em parede; fim do bloco nao exigido); vence a mais interna; worker ocioso em awaitWork/runWorker nao e atribuido; vence a mais interna (maior inicio, menor duracao); poolScope=").append(poolScope)
                     .append("; threshold efetivo=").append(minMs).append(" ms (block.threshold=").append(thresholdMs).append(")\n");
+            sb.append("camadas: nivel 1 contexto (snapshot com request/endpoint) -> endpoint e request, confianca alta; nivel 2 tarefa+stack (snapshot vazio, tarefa casada por thread+intervalo) -> endpoint <sem-contexto> com thread e intervalo da tarefa e top frame da pilha, confianca media, nunca inventa endpoint; nivel 3 temporal (sem tarefa) -> nao atribuido outside-task, confianca nenhuma, sem promocao por proximidade entre threads\n");
+            sb.append("gate blockedEvents = nivel 1 + nivel 2 (bloqueio sem contexto continua sendo bloqueio no pool); requestsAffected, blockedMsPerRequestP95 e maxBlockedMsPerRequest = nivel 1 apenas (sem contexto nao ha request)\n");
             for (Map.Entry<String, Long> e : discarded.entrySet()) {
                 sb.append("descartado ").append(e.getKey()).append(": ").append(e.getValue()).append("\n");
             }
-            sb.append("atribuidos: ").append(attributedEvents).append("\n");
+            sb.append("atribuidos nivel 1 (contexto): ").append(attributedEvents).append("\n");
+            sb.append("atribuidos nivel 2 (tarefa+stack): ").append(taskEvents).append("\n");
+            sb.append("atribuidos: ").append(attributedEvents + taskEvents).append("\n");
         }
         return sb.toString();
     }
@@ -932,8 +1126,10 @@ final class Report {
             maxPerRequest = Math.max(maxPerRequest, ms);
         }
         sb.append("  \"summary\": {\"endpointsWithBlocking\": ").append(a.endpoints.size())
-                .append(", \"blockEvents\": ").append(a.attributedEvents)
-                .append(", \"totalBlockEvents\": ").append(a.attributedEvents + a.unattributed.size())
+                .append(", \"blockEvents\": ").append(a.attributedEvents + a.taskEvents)
+                .append(", \"noContextEvents\": ").append(a.taskEvents)
+                .append(", \"noContextBlockedMs\": ").append(a.taskNanos / 1_000_000L)
+                .append(", \"totalBlockEvents\": ").append(a.attributedEvents + a.taskEvents + a.unattributed.size())
                 .append(", \"blockedMs\": ").append(a.attributedNanos / 1_000_000L)
                 .append(", \"blockedMsPerRequestP95\": ").append(percentile(perRequestMs, 95))
                 .append(", \"blockedMsPerRequestP99\": ").append(percentile(perRequestMs, 99))
@@ -958,7 +1154,13 @@ final class Report {
                     .append(", \"p95EventMs\": ").append(percentile(e.eventMs, 95))
                     .append(", \"maxRequestMs\": ").append(maxReq)
                     .append(", \"requestsAffected\": ").append(e.perRequestNanos.size())
-                    .append(", \"stacks\": [");
+                    .append(", \"confidence\": ").append(jsonString(e.confidence));
+            if (CONFIDENCE_TASK.equals(e.confidence)) {
+                sb.append(", \"taskThread\": ").append(jsonString(e.taskThread))
+                        .append(", \"taskStartEpochMs\": ").append(e.taskStartEpochMs)
+                        .append(", \"topFrame\": ").append(jsonTopFrame(e.topFrame));
+            }
+            sb.append(", \"stacks\": [");
             List<StackAgg> stacks = new ArrayList<>(e.stacks.values());
             stacks.sort(Comparator.comparingLong((StackAgg s) -> s.blockedNanos).reversed().thenComparing(s -> s.signature));
             int limit = Math.max(0, a.opts.top);
@@ -969,7 +1171,13 @@ final class Report {
                 sb.append("{\"signature\": ").append(jsonString(s.signature))
                         .append(", \"count\": ").append(s.count)
                         .append(", \"totalMs\": ").append(s.blockedNanos / 1_000_000L)
-                        .append(", \"frames\": [");
+                        .append(", \"confidence\": ").append(jsonString(s.confidence));
+                if (CONFIDENCE_TASK.equals(s.confidence)) {
+                    sb.append(", \"taskThread\": ").append(jsonString(s.taskThread))
+                            .append(", \"taskStartEpochMs\": ").append(s.taskStartEpochMs)
+                            .append(", \"topFrame\": ").append(jsonTopFrame(s.topFrame));
+                }
+                sb.append(", \"frames\": [");
                 for (int k = 0; k < frames; k++) {
                     if (k > 0) sb.append(", ");
                     sb.append(jsonString(s.frames.get(k)));
@@ -999,9 +1207,10 @@ final class Report {
                     .append("}");
         }
         sb.append("],\n");
-        // unattributed
+        // unattributed (nivel 3: confianca nenhuma)
         sb.append("  \"unattributed\": {\"events\": ").append(a.unattributed.size())
                 .append(", \"ms\": ").append(a.unattributedNanos / 1_000_000L)
+                .append(", \"confidence\": ").append(jsonString(CONFIDENCE_NONE))
                 .append(", \"reasons\": {");
         boolean first = true;
         for (Map.Entry<String, Long> en : a.unattributedReasons.entrySet()) {
@@ -1025,6 +1234,7 @@ final class Report {
             sb.append("{\"signature\": ").append(jsonString(e.getKey()))
                     .append(", \"count\": ").append(e.getValue()[0])
                     .append(", \"durationMs\": ").append(e.getValue()[1])
+                    .append(", \"confidence\": ").append(jsonString(CONFIDENCE_NONE))
                     .append("}");
         }
         sb.append("]},\n");
@@ -1046,6 +1256,16 @@ final class Report {
         sb.append("]\n");
         sb.append("}\n");
         return sb.toString();
+    }
+
+    private static String jsonTopFrame(TopFrame f) {
+        if (f == null) {
+            return "null";
+        }
+        return "{\"class\": " + jsonString(f.className)
+                + ", \"method\": " + jsonString(f.method)
+                + ", \"file\": " + jsonString(f.file)
+                + ", \"line\": " + (f.line >= 0 ? f.line : "null") + "}";
     }
 
     private static String jsonReasonKey(String textKey) {
@@ -1117,10 +1337,21 @@ final class Report {
             long value = gateMetric(a, rule.metric);
             boolean fail = value > rule.limit;
             if (fail) anyFail = true;
-            sb.append(fail ? "FAIL" : "PASS").append("  ").append(rule.metric)
-                    .append(": ").append(value).append(" (limite ").append(rule.limit).append(")").append("\n");
+            sb.append(gateLine(a, rule, value, fail));
         }
         sb.append(anyFail ? "gate: FAIL\n" : "gate: PASS\n");
+        return sb.toString();
+    }
+
+    /** Linha do gate; para blockedEvents explicita quantos eventos sao nivel 2 (sem contexto). */
+    static String gateLine(Analysis a, GateRule rule, long value, boolean fail) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(fail ? "FAIL" : "PASS").append("  ").append(rule.metric)
+                .append(": ").append(value).append(" (limite ").append(rule.limit).append(")");
+        if ("blockedEvents".equals(rule.metric) && a.taskEvents > 0L) {
+            sb.append(" [").append(a.taskEvents).append(" sem contexto]");
+        }
+        sb.append("\n");
         return sb.toString();
     }
 
@@ -1137,7 +1368,8 @@ final class Report {
                 yield max;
             }
             case "blockedMs" -> a.attributedNanos / 1_000_000L;
-            case "blockedEvents" -> a.attributedEvents;
+            // Gate: nivel 1 (contexto) + nivel 2 (tarefa+stack). Bloqueio sem contexto continua sendo bloqueio no pool.
+            case "blockedEvents" -> a.attributedEvents + a.taskEvents;
             case "requestsAffected" -> a.requests.size();
             case "starvationEpisodes" -> a.episodes.size();
             case "unattributedMs" -> a.unattributedNanos / 1_000_000L;
@@ -1146,8 +1378,11 @@ final class Report {
     }
 
     private static List<String> observations(AgentInfo info, long thresholdMs, String poolScope,
-                                            Map<String, Long> discarded, long attributedEvents) {
+                                            Map<String, Long> discarded, long attributedEvents, long taskEvents) {
         List<String> out = new ArrayList<>();
+        if (taskEvents > 0L) {
+            out.add(taskEvents + " eventos sem contexto atribuidos por tarefa+stack ao endpoint <sem-contexto> (configure MDC/OTel para atribuir a endpoints reais)");
+        }
         if (info == null) {
             out.add("sem CpDAgentInfo (dump sem agente); threshold=" + thresholdMs + " ms, poolScope=" + poolScope);
             return out;
@@ -1211,6 +1446,13 @@ final class Report {
 
     private static String formatEpochMs(long epochMs) {
         return formatInstant(Instant.ofEpochMilli(epochMs));
+    }
+
+    private static final DateTimeFormatter TIME_OF_DAY =
+            DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneId.systemDefault());
+
+    private static String timeOfDay(long epochMs) {
+        return TIME_OF_DAY.format(Instant.ofEpochMilli(epochMs));
     }
 
     private static String formatInstant(Instant instant) {

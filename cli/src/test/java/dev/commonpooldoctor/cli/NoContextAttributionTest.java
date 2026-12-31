@@ -1,0 +1,265 @@
+package dev.commonpooldoctor.cli;
+
+import jdk.jfr.Event;
+import jdk.jfr.Name;
+import jdk.jfr.Recording;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Atribuicao em camadas: nivel 1 contexto, nivel 2 tarefa+stack, nivel 3 temporal.
+ * Dumps sinteticos gerados on-the-fly com CpDTaskExec (evento JFR de teste com o
+ * mesmo nome do agente) e jdk.ThreadSleep.
+ */
+final class NoContextAttributionTest {
+
+    /** Mesmo nome/fields de dev.commonpooldoctor.agent.CpDTaskExec (doc 07 §1.1). */
+    @Name("dev.commonpooldoctor.CpDTaskExec")
+    static final class TaskExecEvent extends Event {
+        public String taskClass;
+        public int poolKind;
+        public long startEpochMillis;
+        public long durationNanos;
+        public String requestId;
+        public String traceId;
+        public String spanId;
+        public String endpoint;
+        public boolean sample;
+    }
+
+    private static final String WORKER = "ForkJoinPool.commonPool-worker-1";
+
+    private static Path recordDump(Path dir, boolean withContext, boolean withSleep) throws Exception {
+        Path out = dir.resolve("dump-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(TaskExecEvent.class).withoutThreshold();
+            r.start();
+            Thread worker = new Thread(() -> {
+                long startMs = System.currentTimeMillis();
+                long startNs = System.nanoTime();
+                if (withSleep) {
+                    fakeRemoteCall();
+                } else {
+                    busyWork();
+                }
+                long durNs = System.nanoTime() - startNs;
+                TaskExecEvent ev = new TaskExecEvent();
+                ev.taskClass = "demo.BrokenApp$$Lambda";
+                ev.poolKind = 0;
+                ev.startEpochMillis = startMs;
+                ev.durationNanos = durNs;
+                if (withContext) {
+                    ev.requestId = "req-1";
+                    ev.traceId = "trace-1";
+                    ev.spanId = "span-1";
+                    ev.endpoint = "GET /ctx";
+                }
+                ev.sample = false;
+                ev.commit();
+            }, WORKER);
+            worker.start();
+            worker.join();
+            r.stop();
+        }
+        return out;
+    }
+
+    private static void fakeRemoteCall() {
+        try {
+            Thread.sleep(80L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static long busySink;
+
+    private static void busyWork() {
+        long s = 0;
+        for (int i = 0; i < 100_000; i++) {
+            s += i;
+        }
+        busySink = s;
+    }
+
+    private static Report.Analysis analyze(Path jfr) throws Exception {
+        Report.Options opts = new Report.Options();
+        opts.minBlockedMs = 25L;
+        Report.Result r = Report.analyze(List.of(jfr), opts);
+        assertEquals(0, r.exitCode);
+        return r.analysis;
+    }
+
+    @Test
+    void noContextTaskIsLevelTwoSemContexto(@TempDir Path dir) throws Exception {
+        Path jfr = recordDump(dir, false, true);
+        Report.Analysis a = analyze(jfr);
+
+        // Nivel 2: tarefa casada, snapshot vazio.
+        assertEquals(0L, a.attributedEvents, "sem contexto: nada no nivel 1");
+        assertEquals(1L, a.taskEvents, "um evento de bloqueio nivel 2");
+        assertTrue(a.taskNanos >= 80_000_000L);
+        assertTrue(a.requests.isEmpty(), "nivel 2 nao cria request");
+        assertNotNull(a.endpoints.get(Report.NO_CONTEXT_ENDPOINT));
+        assertEquals(1L, a.endpoints.get(Report.NO_CONTEXT_ENDPOINT).events);
+
+        Report.EndpointAgg agg = a.endpoints.get(Report.NO_CONTEXT_ENDPOINT);
+        assertEquals(Report.CONFIDENCE_TASK, agg.confidence);
+        assertEquals(WORKER, agg.taskThread);
+        assertTrue(agg.taskStartEpochMs > 0L);
+        assertNotNull(agg.topFrame);
+        assertEquals("fakeRemoteCall", agg.topFrame.method);
+        assertTrue(agg.topFrame.file.endsWith(".java"));
+        assertTrue(agg.perRequestNanos.isEmpty());
+        assertTrue(a.unattributed.isEmpty(), "nao vai para unattributed");
+
+        StringBuilder out = new StringBuilder();
+        int code = Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25"}, out, new StringBuilder());
+        assertEquals(0, code);
+        String text = out.toString();
+        assertTrue(text.contains("<sem-contexto>"));
+        assertTrue(text.contains("top stack: Thread.sleep em"));
+        assertTrue(text.contains("fakeRemoteCall ("));
+        assertTrue(text.contains("tarefa: " + WORKER + ", "));
+        assertTrue(text.contains("Eventos com contexto .................. 0"));
+        assertTrue(text.contains("Eventos sem contexto (tarefa+stack) ... 1"));
+
+        // Gate: blockedEvents conta nivel 1 + nivel 2 e explicita "[1 sem contexto]".
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(1, gateCode, "gate blockedEvents=0 deve falhar com bloqueio sem contexto");
+        assertTrue(gateOut.toString().contains("FAIL  blockedEvents: 1 (limite 0) [1 sem contexto]"), gateOut.toString());
+        assertTrue(gateOut.toString().contains("gate: FAIL"));
+
+        // requestsAffected so conta nivel 1.
+        StringBuilder reqOut = new StringBuilder();
+        int reqCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "requestsAffected=0"}, reqOut, new StringBuilder());
+        assertEquals(0, reqCode, reqOut.toString());
+        assertTrue(reqOut.toString().contains("PASS  requestsAffected: 0"));
+
+        // JSON: confidence/taskThread/taskStartEpochMs/topFrame/topFrame class/method/file/line.
+        StringBuilder jsonOut = new StringBuilder();
+        int jsonCode = Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25",
+                "--format", "json"}, jsonOut, new StringBuilder());
+        assertEquals(0, jsonCode);
+        String json = jsonOut.toString();
+        assertTrue(json.contains("\"confidence\": \"task\""));
+        assertTrue(json.contains("\"taskThread\": \"" + WORKER + "\""));
+        assertTrue(json.contains("\"taskStartEpochMs\": "));
+        assertTrue(json.contains("\"topFrame\": {\"class\": "));
+        assertTrue(json.contains("\"method\": \"fakeRemoteCall\""));
+        assertTrue(json.contains("\"noContextEvents\": 1"));
+        assertTrue(json.contains("\"confidence\": \"none\""));
+    }
+
+    @Test
+    void contextTaskStaysLevelOne(@TempDir Path dir) throws Exception {
+        Path jfr = recordDump(dir, true, true);
+        Report.Analysis a = analyze(jfr);
+
+        assertEquals(1L, a.attributedEvents, "com contexto: nivel 1");
+        assertEquals(0L, a.taskEvents);
+        assertFalse(a.endpoints.containsKey(Report.NO_CONTEXT_ENDPOINT));
+        Report.EndpointAgg agg = a.endpoints.get("GET /ctx");
+        assertNotNull(agg);
+        assertEquals(Report.CONFIDENCE_CONTEXT, agg.confidence);
+        assertEquals(1L, agg.events);
+        assertEquals(1, agg.perRequestNanos.size());
+        assertEquals(1, a.requests.size());
+        assertEquals("req-1", a.requests.get("req-1").requestId);
+
+        StringBuilder jsonOut = new StringBuilder();
+        int jsonCode = Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25",
+                "--format", "json"}, jsonOut, new StringBuilder());
+        assertEquals(0, jsonCode);
+        assertTrue(jsonOut.toString().contains("\"confidence\": \"context\""));
+        assertFalse(jsonOut.toString().contains("\"confidence\": \"task\""));
+        assertTrue(jsonOut.toString().contains("\"noContextEvents\": 0"));
+
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(1, gateCode);
+        assertTrue(gateOut.toString().contains("FAIL  blockedEvents: 1 (limite 0)"));
+        assertFalse(gateOut.toString().contains("sem contexto]"));
+    }
+
+    @Test
+    void noBlockingMeansZeroInAllLevels(@TempDir Path dir) throws Exception {
+        Path jfr = recordDump(dir, false, false);
+        Report.Options opts = new Report.Options();
+        opts.blockThresholdMs = 1000L;
+        opts.blockThresholdSet = true;
+        Report.Result r = Report.analyze(List.of(jfr), opts);
+        assertEquals(0, r.exitCode);
+        Report.Analysis a = r.analysis;
+        assertEquals(0L, a.attributedEvents);
+        assertEquals(0L, a.taskEvents);
+        assertTrue(a.unattributed.isEmpty());
+        assertTrue(a.endpoints.isEmpty());
+        assertTrue(a.requests.isEmpty());
+
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--block-threshold", "1000",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(0, gateCode, gateOut.toString());
+        assertTrue(gateOut.toString().contains("PASS  blockedEvents: 0 (limite 0)"));
+    }
+
+    @Test
+    void contextFixturesKeepPreviousNumbers() throws Exception {
+        // Regressao: fixture com contexto (reports/m2/jdk21-temurin-attach = 13 atribuidos, 2 requests).
+        Path m2 = Path.of("..", "reports", "m2", "jdk21-temurin-attach", "app.jfr");
+        if (!Files.isRegularFile(m2)) {
+            m2 = Path.of("reports", "m2", "jdk21-temurin-attach", "app.jfr");
+        }
+        assertTrue(Files.isRegularFile(m2), "fixture reports/m2 ausente");
+        Report.Options opts = new Report.Options();
+        Report.Result r = Report.analyze(List.of(m2), opts);
+        assertEquals(0, r.exitCode);
+        Report.Analysis a = r.analysis;
+        assertEquals(13L, a.attributedEvents);
+        assertEquals(0L, a.taskEvents);
+        assertEquals(2, a.requests.size());
+        assertFalse(a.endpoints.containsKey(Report.NO_CONTEXT_ENDPOINT));
+        for (Map.Entry<String, Report.EndpointAgg> e : a.endpoints.entrySet()) {
+            assertEquals(Report.CONFIDENCE_CONTEXT, e.getValue().confidence, e.getKey());
+        }
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", m2.toString(), "--fail-over", "blockedEvents=0"},
+                gateOut, new StringBuilder());
+        assertEquals(1, gateCode);
+        assertTrue(gateOut.toString().contains("FAIL  blockedEvents: 13 (limite 0)"));
+        assertFalse(gateOut.toString().contains("sem contexto]"));
+
+        // Regressao MAP: reports/real-world/stress-map3.jfr = 84 atribuidos, 16 requests.
+        Path map = Path.of("..", "reports", "real-world", "stress-map3.jfr");
+        if (!Files.isRegularFile(map)) {
+            map = Path.of("reports", "real-world", "stress-map3.jfr");
+        }
+        if (Files.isRegularFile(map)) {
+            Report.Result mr = Report.analyze(List.of(map), new Report.Options());
+            assertEquals(0, mr.exitCode);
+            assertEquals(84L, mr.analysis.attributedEvents);
+            assertEquals(0L, mr.analysis.taskEvents);
+            assertEquals(16, mr.analysis.requests.size());
+            assertFalse(mr.analysis.endpoints.containsKey(Report.NO_CONTEXT_ENDPOINT));
+        }
+    }
+}

@@ -144,7 +144,7 @@ public final class Main {
                 catch (IllegalArgumentException e) { return fail(err, e.getMessage(), 2); }
                 boolean fail = value > rule.limit;
                 if (fail) failed = true;
-                String line = (fail ? "FAIL" : "PASS") + "  " + rule.metric + ": " + value + " (limite " + rule.limit + ")\n";
+                String line = Report.gateLine(result.analysis, rule, value, fail);
                 if (opts.output != null) { /* appended below */ }
                 if (opts.output == null) out.append(line);
                 else textAppend(opts, line);

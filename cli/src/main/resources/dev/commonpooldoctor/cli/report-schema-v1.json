@@ -132,6 +132,12 @@
         "blockEvents": {
           "type": "integer"
         },
+        "noContextEvents": {
+          "type": "integer"
+        },
+        "noContextBlockedMs": {
+          "type": "integer"
+        },
         "totalBlockEvents": {
           "type": "integer"
         },
@@ -197,6 +203,33 @@
           "requestsAffected": {
             "type": "integer"
           },
+          "confidence": {
+            "enum": ["context", "task"]
+          },
+          "taskThread": {
+            "type": ["string", "null"]
+          },
+          "taskStartEpochMs": {
+            "type": "integer"
+          },
+          "topFrame": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "type": ["string", "null"]
+              },
+              "method": {
+                "type": ["string", "null"]
+              },
+              "file": {
+                "type": ["string", "null"]
+              },
+              "line": {
+                "type": ["integer", "null"]
+              }
+            }
+          },
           "stacks": {
             "type": "array",
             "items": {
@@ -227,6 +260,33 @@
                 },
                 "framesOmitted": {
                   "type": "integer"
+                },
+                "confidence": {
+                  "enum": ["context", "task"]
+                },
+                "taskThread": {
+                  "type": ["string", "null"]
+                },
+                "taskStartEpochMs": {
+                  "type": "integer"
+                },
+                "topFrame": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": ["string", "null"]
+                    },
+                    "method": {
+                      "type": ["string", "null"]
+                    },
+                    "file": {
+                      "type": ["string", "null"]
+                    },
+                    "line": {
+                      "type": ["integer", "null"]
+                    }
+                  }
                 }
               }
             }
@@ -304,6 +364,9 @@
         "ms": {
           "type": "integer"
         },
+        "confidence": {
+          "enum": ["none"]
+        },
         "reasons": {
           "type": "object",
           "additionalProperties": {
@@ -311,7 +374,24 @@
           }
         },
         "stacks": {
-          "type": "array"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "signature": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "durationMs": {
+                "type": "integer"
+              },
+              "confidence": {
+                "enum": ["none"]
+              }
+            }
+          }
         }
       }
     },
