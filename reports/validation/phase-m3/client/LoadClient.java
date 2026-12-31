@@ -40,7 +40,9 @@ public class LoadClient {
                 .connectTimeout(Duration.ofSeconds(10))
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
-        String url = baseUrl + "/orders/repair?kind=" + kind + "&n=" + n + "&blockMs=" + blockMs;
+        String url = "jenkins".equals(kind)
+                ? baseUrl + "/probes/run?n=" + n + "&blockMs=" + blockMs
+                : baseUrl + "/orders/repair?kind=" + kind + "&n=" + n + "&blockMs=" + blockMs;
 
         AtomicInteger next = new AtomicInteger();
         ExecutorService pool = Executors.newFixedThreadPool(sequential ? 1 : Math.max(1, concurrency));

@@ -148,6 +148,60 @@ public class RepairController {
         return m;
     }
 
+    /**
+     * Replay falso do caso jenkins-infra/plugin-health-scoring#939: ProbeEngine
+     * paralelo no commonPool + GitHubRateLimitHandler.WAIT dormindo na thread
+     * worker. Endpoint separado para o cenario Jenkins nao se confundir com
+     * /orders/repair.
+     */
+    @GetMapping("/probes/run")
+    public Map<String, Object> probes(
+            @RequestParam(defaultValue = "56") int n,
+            @RequestParam(defaultValue = "4000") long blockMs,
+            @RequestHeader(value = "X-Request-Id", required = false) String headerReqId) {
+        String requestId = (headerReqId == null || headerReqId.isBlank())
+                ? "probe-" + UUID.randomUUID() : headerReqId;
+        MDC.put("requestId", requestId);
+        MDC.put("endpoint", "GET /probes/run");
+        long t0 = System.nanoTime();
+        log.info("probe run start n={} blockMs={}", n, blockMs);
+
+        final AtomicInteger ok = new AtomicInteger();
+        final AtomicInteger empty = new AtomicInteger();
+        final AtomicInteger mismatch = new AtomicInteger();
+        ProbeEngine.run(n, blockMs, i -> {
+            String current = MDC.get("requestId");
+            if (current == null) {
+                empty.incrementAndGet();
+            } else if (current.equals(requestId)) {
+                ok.incrementAndGet();
+            } else {
+                mismatch.incrementAndGet();
+            }
+        });
+
+        String afterJoin = MDC.get("requestId");
+        long durationMs = (System.nanoTime() - t0) / 1_000_000L;
+        System.out.printf("HARNESS_MDC requestId=%s kind=jenkins n=%d blockMs=%d ok=%d empty=%d mismatch=%d errors=0 afterJoin=%s durationMs=%d%n",
+                requestId, n, blockMs, ok.get(), empty.get(), mismatch.get(), afterJoin, durationMs);
+        System.out.flush();
+        log.info("probe run done durationMs={}", durationMs);
+        MDC.clear();
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("requestId", requestId);
+        m.put("kind", "jenkins");
+        m.put("n", n);
+        m.put("blockMs", blockMs);
+        m.put("durationMs", durationMs);
+        m.put("mdcOk", ok.get());
+        m.put("mdcEmpty", empty.get());
+        m.put("mdcMismatch", mismatch.get());
+        m.put("errors", 0);
+        m.put("afterJoin", afterJoin);
+        return m;
+    }
+
     private static void doBlocking(String kind, long blockMs) throws Exception {
         switch (kind) {
             case "sleep":

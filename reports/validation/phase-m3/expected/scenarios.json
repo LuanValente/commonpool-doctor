@@ -50,6 +50,17 @@
       "workers_blocked": "nenhum",
       "endpoint": "-",
       "recommended_fix": "nenhum"
+    },
+    "j-jenkins": {
+      "kind": "jenkins",
+      "note": "Replay falso do caso jenkins-infra/plugin-health-scoring#939 (recorte: ProbeEngine.parallel() + GitHubRateLimitHandler.WAIT; o braco JGit/CompletableFuture nao foi reproduzido).",
+      "expected_root_cause": "ProbeEngine.run submete o sweep de plugins ao ForkJoinPool.commonPool via parallel(); cada tarefa bloqueia em GitHubRateLimitHandler.WAIT.onError (Thread.sleep ate o reset da quota), segurando os workers do commonPool.",
+      "blocking_method": "GitHubRateLimitHandler$Wait.onError (Thread.sleep)",
+      "caller": "ProbeEngine.runOn",
+      "in_common_pool": true,
+      "workers_blocked": "todo o parallelism",
+      "endpoint": "GET /probes/run",
+      "recommended_fix": "executor dedicado/bounded para o sweep de probes; rate-limit fail-fast em vez de WAIT; nao usar parallelStream/commonPool para I/O bloqueante"
     }
   }
 }

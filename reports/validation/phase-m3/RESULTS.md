@@ -148,3 +148,41 @@ Classificação do critério "funciona com OpenTelemetry real": **atende** após
 atribuição L1 com endpoint, sem erros de classloading, sem rede), com a ressalva de que o
 modo FIELD não é usado quando há outro javaagent e de que endpoint por atributo de span
 depende da API antiga do OTel (MDC continua sendo o caminho principal para endpoint).
+
+## Fase 3 - replay falso do caso Jenkins (plugin-health-scoring#939)
+
+Cenário: `jenkins-infra/plugin-health-scoring#939` recriado no harness (fora dos módulos
+publicados) como replay falso: `ProbeEngine.run` submete o sweep ao
+`ForkJoinPool.commonPool` via `parallel()` e cada tarefa bloqueia em
+`GitHubRateLimitHandler.WAIT.onError` (`Thread.sleep` até o reset da quota). É o
+recorte "parallel() + GitHubRateLimitHandler.WAIT" do issue; o outro braço (JGit /
+`CompletableFuture.get` em `ProbeContext.cloneRepository`) não foi reproduzido.
+
+Comando: runner `-Name j-jenkins -Kind jenkins -N 56 -BlockMs 4000 -Requests 1
+-Sequential -Propagate mdc` (novo endpoint `GET /probes/run`).
+
+Resultado (artefatos em `artifacts/j-jenkins/`):
+
+| métrica | valor |
+|---|---|
+| wall da requisição | 32421 ms (1 request; 56 tarefas × 4 s, parallelism 7) |
+| LOAD_MDC | ok=56 empty=0 mismatch=0 afterJoinMismatch=0 |
+| L1 (contexto) | 49 eventos / 197943 ms, endpoint `GET /probes/run` |
+| L2 / sem contexto | 0 |
+| top stack | `GitHubRateLimitHandler$Wait.onError(GitHubRateLimitHandler$Wait.java:20)` |
+| chamado por | `ProbeEngine.runOn(ProbeEngine.java:27)` ← `ProbeEngine.lambda$run$0` |
+| starvation | BLOCKED_ALL 32874 ms, peakQueued=11, parallelism=7 |
+| internos / não atribuídos | 397 (43886 ms) / 124 (253438 ms) |
+| gate | FAIL 49 (limite 0) |
+| JSON schema | SCHEMA_VALID |
+| tempo do CLI `report` | ~319 ms |
+
+O relatório aponta diretamente o endpoint, a assinatura do bloqueio e o chamador
+(`ProbeEngine.runOn`), além do episódio BLOCKED_ALL de ponta a ponta do sweep. Os 7
+bloqueios que executam por help-join na thread do request (56 tarefas - 49 em workers)
+caem em `unattributed.outside-task` — mesma limitação de atribuição já registrada na
+Fase 0 (o total de eventos não atribuídos inclui esses sleeps de ~4 s).
+
+Resposta esperada do cenário (para a avaliação cega da Fase 5) adicionada a
+`expected/scenarios.json` sob `j-jenkins`, fora dos artefatos.
+
