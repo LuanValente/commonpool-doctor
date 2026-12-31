@@ -89,6 +89,13 @@ class ConfigTest {
     }
 
     @Test
+    void taskMinDurationAboveBlockThresholdIsCapped() {
+        assertEquals(10L, cfg("task.minDuration=100ms").taskMinDurationMs());
+        assertEquals(25L, cfg("block.threshold=25ms,task.minDuration=100ms").taskMinDurationMs());
+        assertEquals(5L, cfg("block.threshold=25ms,task.minDuration=5ms").taskMinDurationMs());
+    }
+
+    @Test
     void invalidEnumValuesFallBackToDefaults() {
         Config c = cfg("mode=banana,pool.scope=banana,task.eventMode=banana,propagate=banana");
         assertEquals("auto", c.mode());

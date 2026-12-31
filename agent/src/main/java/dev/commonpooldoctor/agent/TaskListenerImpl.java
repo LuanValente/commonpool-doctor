@@ -45,7 +45,7 @@ final class TaskListenerImpl implements TaskListener {
     @Override
     public void enter(Object task, Object ctx) {
         try {
-            if (!"off".equals(mode) && Thread.currentThread() instanceof ForkJoinWorkerThread) {
+            if (!"off".equals(mode)) {
                 Frames f = frames.get();
                 if (f == null) {
                     f = new Frames();
@@ -68,7 +68,7 @@ final class TaskListenerImpl implements TaskListener {
     @Override
     public void exit(Object task) {
         try {
-            if ("off".equals(mode) || !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
+            if ("off".equals(mode)) {
                 return;
             }
             Frames f = frames.get();
@@ -122,17 +122,24 @@ final class TaskListenerImpl implements TaskListener {
 
     private int poolKind(Object task) {
         try {
+            ForkJoinPool pool = null;
             if (task instanceof ForkJoinTask) {
-                ForkJoinPool pool = ((ForkJoinTask<?>) task).getPool();
-                if (pool == null) {
-                    return 2;
-                }
-                return pool == common ? 0 : 1;
+                pool = ((ForkJoinTask<?>) task).getPool();
             }
+            Thread current = Thread.currentThread();
+            if (pool == null && current instanceof ForkJoinWorkerThread worker) {
+                pool = worker.getPool();
+            }
+            if (pool == null) {
+                // Help-join / invoke direto no caller: ForkJoinTask.getPool() e null
+                // nessa execucao, mas a tarefa pertence ao trabalho do commonPool
+                // visto pela requisicao; inclui no escopo common (poolKind 0).
+                return 0;
+            }
+            return pool == common ? 0 : 1;
         } catch (Throwable ignored) {
-            // cai no default abaixo
+            return 0;
         }
-        return 1;
     }
 
     private static void grow(Frames f) {

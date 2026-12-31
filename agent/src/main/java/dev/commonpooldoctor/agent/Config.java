@@ -50,7 +50,27 @@ final class Config {
         }
         Config config = new Config(merged);
         config.warnInvalidEnums();
+        config.warnTaskMinDuration();
         return config;
+    }
+
+    /** task.minDuration acima de block.threshold quebraria a atribuicao no modo sample. */
+    private void warnTaskMinDuration() {
+        try {
+            String raw = get("task.minDuration", null);
+            if (raw == null || raw.isBlank()) {
+                return;
+            }
+            long parsed = parseDurationMillis(raw, blockThresholdMs());
+            if (parsed > blockThresholdMs()) {
+                System.err.println("[commonpool-doctor] task.minDuration=" + parsed
+                        + "ms maior que block.threshold=" + blockThresholdMs()
+                        + "ms; usando block.threshold para nao perder tarefas com bloqueio reportavel");
+                System.err.flush();
+            }
+        } catch (Throwable ignored) {
+            // aviso nunca quebra o load
+        }
     }
 
     /** B3: valor invalido de enum nao degrada em silencio — 1 aviso no stderr. */
@@ -215,7 +235,8 @@ final class Config {
         if (v == null || v.isBlank()) {
             return blockThresholdMs();
         }
-        return parseDurationMillis(v, blockThresholdMs());
+        long parsed = parseDurationMillis(v, blockThresholdMs());
+        return Math.min(parsed, blockThresholdMs());
     }
 
     /** Limite de entradas do mapa MAP; acima disso o agente para de publicar (MAP-DEGRADED). */
