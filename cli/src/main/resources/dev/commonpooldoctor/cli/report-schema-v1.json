@@ -108,6 +108,69 @@
         }
       }
     },
+    "recordingWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "endMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "taskWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "endMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "discarded": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "belowThreshold": {
+          "type": "integer"
+        },
+        "poolOutOfScope": {
+          "type": "integer"
+        },
+        "outsideTask": {
+          "type": "integer"
+        },
+        "noSnapshot": {
+          "type": "integer"
+        },
+        "nonWorkerThread": {
+          "type": "integer"
+        },
+        "idleWorker": {
+          "type": "integer"
+        },
+        "endpointFiltered": {
+          "type": "integer"
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "required": [
@@ -157,6 +220,12 @@
           "type": "integer"
         },
         "totalBlockEvents": {
+          "type": "integer"
+        },
+        "inScopeBlockEvents": {
+          "type": "integer"
+        },
+        "inScopeBlockedMs": {
           "type": "integer"
         },
         "blockedMs": {

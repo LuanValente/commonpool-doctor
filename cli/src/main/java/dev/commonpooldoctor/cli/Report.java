@@ -90,6 +90,11 @@ final class Report {
         long agentInternalContentionEvents;
         long agentInternalContentionNanos;
         long unattributedNanos;
+        long recordingStartMs;
+        long recordingEndMs;
+        long inScopeEvents;
+        long inScopeNanos;
+        Map<String, Long> discardedNanos;
         long thresholdMs;
         long minMs;
         String poolScope;
@@ -143,7 +148,7 @@ final class Report {
         int line = -1;
     }
 
-    private static final class Task {
+    static final class Task {
         long threadId;
         String threadName;
         String taskClass;
@@ -204,8 +209,14 @@ final class Report {
             return durationNanos / 1_000_000L;
         }
 
-        boolean workerThread() {
-            return threadName != null && threadName.contains("ForkJoinPool");
+        /** Worker do commonPool estrito: ForkJoinPool.commonPool-worker-<n>. */
+        boolean commonWorkerThread() {
+            return isCommonWorkerName(threadName);
+        }
+
+        /** Worker de qualquer ForkJoinPool (common ou customizado, ex. ForkJoinPool-1-worker-1). */
+        boolean isForkJoinWorkerThread() {
+            return isForkJoinWorkerName(threadName);
         }
 
         /** Worker ocioso aguardando trabalho (awaitWork/runWorker): nao e bloqueio de aplicacao. */
@@ -318,6 +329,8 @@ final class Report {
         AgentInfo info = null;
         boolean anyEvent = false;
         boolean anyCpd = false;
+        long recordingStartMs = Long.MAX_VALUE;
+        long recordingEndMs = Long.MIN_VALUE;
         try {
             for (Path file : files) {
                 RecordingFile recording = new RecordingFile(file);
@@ -325,6 +338,14 @@ final class Report {
                 while (recording.hasMoreEvents()) {
                     RecordedEvent event = recording.readEvent();
                     anyEvent = true;
+                    try {
+                        long evStart = event.getStartTime().toEpochMilli();
+                        long evEnd = event.getEndTime().toEpochMilli();
+                        if (evStart < recordingStartMs) recordingStartMs = evStart;
+                        if (evEnd > recordingEndMs) recordingEndMs = evEnd;
+                    } catch (RuntimeException ignored) {
+                        // evento sem timestamp legivel: ignora para a janela
+                    }
                     String name = event.getEventType().getName();
                     if (TASK_EVENT.equals(name)) {
                         anyCpd = true;
@@ -369,11 +390,14 @@ final class Report {
                 : (info != null && info.poolScope != null ? info.poolScope : "common");
 
         Map<String, Long> discarded = new TreeMap<>();
-        discarded.put("below-threshold", 0L);
-        discarded.put("pool-out-of-scope", 0L);
-        discarded.put("outside-task", 0L);
-        discarded.put("no-snapshot", 0L);
-        discarded.put("non-worker-thread", 0L);
+        Map<String, Long> discardedNanos = new TreeMap<>();
+        for (String bucket : List.of("below-threshold", "pool-out-of-scope", "outside-task",
+                "no-snapshot", "non-worker-thread", "idle-worker", "endpoint-filtered")) {
+            discarded.put(bucket, 0L);
+            discardedNanos.put(bucket, 0L);
+        }
+        long inScopeEvents = 0L;
+        long inScopeNanos = 0L;
 
         tasks.sort(Comparator.comparingLong((Task t) -> t.threadId)
                 .thenComparingLong(t -> t.startMs)
@@ -404,14 +428,6 @@ final class Report {
         long agentInternalContentionNanos = 0L;
 
         for (Block block : blocks) {
-            if (block.durationMs() < minMs) {
-                discarded.merge("below-threshold", 1L, Long::sum);
-                continue;
-            }
-            if (block.workerThread() && block.isIdleWait()) {
-                discarded.merge("non-worker-thread", 1L, Long::sum);
-                continue;
-            }
             if (block.agentInternal) {
                 // Overhead da ferramenta (qualquer bloqueio em thread do proprio agente: sleep do
                 // StarvationSampler, sleep do thread de dump periodico, contencao no
@@ -427,6 +443,35 @@ final class Report {
                     agentInternalContentionEvents++;
                     agentInternalContentionNanos += block.durationNanos;
                 }
+                continue;
+            }
+            // D-34: escopo do bloco decidido antes da atribuicao. Nao-worker (Tomcat,
+            // Hikari, JGit, main etc.) fica SOMENTE em discarded["non-worker-thread"];
+            // nunca vira unattributed, atribuido ou inScopeBlockEvents.
+            if (!block.isForkJoinWorkerThread()) {
+                discarded.merge("non-worker-thread", 1L, Long::sum);
+                discardedNanos.merge("non-worker-thread", block.durationNanos, Long::sum);
+                continue;
+            }
+            // Worker de ForkJoinPool customizado com poolScope=common fica fora do escopo.
+            if (!block.commonWorkerThread() && !"all".equals(poolScope)) {
+                discarded.merge("pool-out-of-scope", 1L, Long::sum);
+                discardedNanos.merge("pool-out-of-scope", block.durationNanos, Long::sum);
+                continue;
+            }
+            // Worker ocioso (awaitWork) e descarte de escopo proprio, nunca non-worker-thread.
+            if (block.isIdleWait()) {
+                inScopeEvents++;
+                inScopeNanos += block.durationNanos;
+                discarded.merge("idle-worker", 1L, Long::sum);
+                discardedNanos.merge("idle-worker", block.durationNanos, Long::sum);
+                continue;
+            }
+            if (block.durationMs() < minMs) {
+                inScopeEvents++;
+                inScopeNanos += block.durationNanos;
+                discarded.merge("below-threshold", 1L, Long::sum);
+                discardedNanos.merge("below-threshold", block.durationNanos, Long::sum);
                 continue;
             }
             List<Task> threadTasks = byThread.getOrDefault(block.threadId, List.of());
@@ -463,14 +508,15 @@ final class Report {
             if (best == null) {
                 if (bestAnyPool != null) {
                     discarded.merge("pool-out-of-scope", 1L, Long::sum);
+                    discardedNanos.merge("pool-out-of-scope", block.durationNanos, Long::sum);
                     continue;
                 }
-                if (!block.workerThread()) {
-                    discarded.merge("non-worker-thread", 1L, Long::sum);
-                }
+                inScopeEvents++;
+                inScopeNanos += block.durationNanos;
                 unattributed.add(block);
                 unattributedReasons.merge("outside-task", 1L, Long::sum);
                 discarded.merge("outside-task", 1L, Long::sum);
+                discardedNanos.merge("outside-task", block.durationNanos, Long::sum);
                 continue;
             }
             // Nivel 1 (context) x nivel 2 (task): a tarefa existe nos dois; o snapshot decide.
@@ -479,8 +525,14 @@ final class Report {
             final String endpoint = hasContext ? best.endpointKey() : NO_CONTEXT_ENDPOINT;
             if (opts.endpointFilter != null
                     && !endpoint.toLowerCase(Locale.ROOT).contains(opts.endpointFilter.toLowerCase(Locale.ROOT))) {
+                inScopeEvents++;
+                inScopeNanos += block.durationNanos;
+                discarded.merge("endpoint-filtered", 1L, Long::sum);
+                discardedNanos.merge("endpoint-filtered", block.durationNanos, Long::sum);
                 continue;
             }
+            inScopeEvents++;
+            inScopeNanos += block.durationNanos;
             if (hasContext) {
                 attributedEvents++;
                 attributedNanos += block.durationNanos;
@@ -581,6 +633,11 @@ final class Report {
         analysis.agentInternalContentionEvents = agentInternalContentionEvents;
         analysis.agentInternalContentionNanos = agentInternalContentionNanos;
         analysis.unattributedNanos = unattributedNanosTotal;
+        analysis.recordingStartMs = recordingStartMs == Long.MAX_VALUE ? 0L : recordingStartMs;
+        analysis.recordingEndMs = recordingEndMs == Long.MIN_VALUE ? 0L : recordingEndMs;
+        analysis.inScopeEvents = inScopeEvents;
+        analysis.inScopeNanos = inScopeNanos;
+        analysis.discardedNanos = discardedNanos;
         analysis.thresholdMs = thresholdMs; analysis.minMs = minMs; analysis.poolScope = poolScope;
         analysis.episodes = episodes;
         String text = "json".equals(opts.format)
@@ -590,7 +647,8 @@ final class Report {
                         taskEvents, taskNanos, agentInternalEvents, agentInternalNanos,
                         agentInternalIdleEvents, agentInternalIdleNanos,
                         agentInternalContentionEvents, agentInternalContentionNanos,
-                        unattributed.size(), thresholdMs, minMs, poolScope, episodes);
+                        unattributed.size(), thresholdMs, minMs, poolScope, episodes,
+                        analysis.recordingStartMs, analysis.recordingEndMs, inScopeEvents, inScopeNanos);
         return new Result(text, 0, analysis);
     }
 
@@ -1003,7 +1061,8 @@ final class Report {
             long agentInternalIdleEvents, long agentInternalIdleNanos,
             long agentInternalContentionEvents, long agentInternalContentionNanos,
             long unattributedCount, long thresholdMs, long minMs, String poolScope,
-            List<StarvationEpisode> episodes) {
+            List<StarvationEpisode> episodes,
+            long recordingStartMs, long recordingEndMs, long inScopeEvents, long inScopeNanos) {
         StringBuilder sb = new StringBuilder();
         // 1. Cabecalho
         sb.append("commonpool-doctor report\n");
@@ -1022,10 +1081,19 @@ final class Report {
             windowStart = Math.min(windowStart, t.startMs);
             windowEnd = Math.max(windowEnd, t.endMs);
         }
-        if (windowStart != Long.MAX_VALUE) {
-            sb.append("janela: ").append(formatEpochMs(windowStart)).append(" .. ").append(formatEpochMs(windowEnd)).append("\n");
+        if (recordingStartMs > 0L && recordingEndMs >= recordingStartMs) {
+            sb.append("janela da gravacao: ").append(formatEpochMs(recordingStartMs)).append(" .. ")
+                    .append(formatEpochMs(recordingEndMs)).append(" (duracao ")
+                    .append(recordingEndMs - recordingStartMs).append(" ms)\n");
         } else {
-            sb.append("janela: (sem tarefas CpDTaskExec)\n");
+            sb.append("janela da gravacao: (sem eventos JFR)\n");
+        }
+        if (windowStart != Long.MAX_VALUE) {
+            sb.append("janela de tarefas: ").append(formatEpochMs(windowStart)).append(" .. ")
+                    .append(formatEpochMs(windowEnd)).append(" (duracao ")
+                    .append(windowEnd - windowStart).append(" ms; so CpDTaskExec)\n");
+        } else {
+            sb.append("janela de tarefas: (sem tarefas CpDTaskExec)\n");
         }
         if (info != null) {
             sb.append("agente: version=").append(nz(info.version))
@@ -1071,6 +1139,15 @@ final class Report {
                 .append(" + sem contexto ").append(taskEvents)
                 .append(" + internos do agente ").append(agentInternalEvents)
                 .append(" + nao atribuidos ").append(unattributed.size()).append(")\n");
+        sb.append("Eventos no escopo do pool ............. ").append(inScopeEvents)
+                .append(" / ").append(inScopeNanos / 1_000_000L).append(" ms\n");
+        sb.append("  descartados no escopo: abaixo do limite ").append(discarded.getOrDefault("below-threshold", 0L))
+                .append(", ocisos ").append(discarded.getOrDefault("idle-worker", 0L))
+                .append(", fora de tarefa ").append(discarded.getOrDefault("outside-task", 0L))
+                .append(", sem snapshot ").append(discarded.getOrDefault("no-snapshot", 0L))
+                .append("\n");
+        sb.append("  fora do escopo: nao-worker ").append(discarded.getOrDefault("non-worker-thread", 0L))
+                .append(", pool-out-of-scope ").append(discarded.getOrDefault("pool-out-of-scope", 0L)).append("\n");
         sb.append("Thread-time bloqueado (contexto) ...... ").append(attributedNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
         sb.append("Thread-time bloqueado (sem contexto) .. ").append(taskNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
         sb.append("Thread-time bloqueado (agente) ........ ").append(agentInternalNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
@@ -1372,14 +1449,30 @@ final class Report {
         return Math.max(1, Math.min(parallelism - 1, twoThirdsCeil));
     }
 
-    private static boolean isCommonWorker(Block b) {
-        if (b == null || b.threadName == null) {
+    /** Worker do commonPool estrito: ForkJoinPool.commonPool-worker-<digitos>. */
+    static boolean isCommonWorkerName(String name) {
+        if (name == null || !name.startsWith("ForkJoinPool.commonPool-worker-")) {
             return false;
         }
-        if (b.threadName.contains("ForkJoinPool.commonPool-worker")) {
-            return true;
+        String suffix = name.substring("ForkJoinPool.commonPool-worker-".length());
+        if (suffix.isEmpty()) {
+            return false;
         }
-        return b.workerThread() && !b.agentInternal && !b.threadName.contains("commonpool-doctor");
+        for (int i = 0; i < suffix.length(); i++) {
+            if (!Character.isDigit(suffix.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Worker de qualquer ForkJoinPool (common ou customizado, ex. ForkJoinPool-1-worker-1). */
+    static boolean isForkJoinWorkerName(String name) {
+        return name != null && name.startsWith("ForkJoinPool") && name.contains("-worker-");
+    }
+
+    private static boolean isCommonWorker(Block b) {
+        return b != null && !b.agentInternal && isCommonWorkerName(b.threadName);
     }
 
     private static long countConfirmed(List<StarvationEpisode> episodes) {
@@ -1441,6 +1534,18 @@ final class Report {
             sb.append("{\"start\": \"").append(Instant.ofEpochMilli(wStart)).append("\", \"end\": \"")
                     .append(Instant.ofEpochMilli(wEnd)).append("\"},\n");
         }
+        // D-33: janela real da gravacao JFR (todos os eventos) e janela de tarefas, aditivas.
+        sb.append("  \"recordingWindow\": {\"startMs\": ")
+                .append(a.recordingStartMs > 0L ? String.valueOf(a.recordingStartMs) : "null")
+                .append(", \"endMs\": ")
+                .append(a.recordingEndMs > 0L ? String.valueOf(a.recordingEndMs) : "null")
+                .append("},\n");
+        sb.append("  \"taskWindow\": ");
+        if (wStart == Long.MAX_VALUE) {
+            sb.append("{\"startMs\": null, \"endMs\": null},\n");
+        } else {
+            sb.append("{\"startMs\": ").append(wStart).append(", \"endMs\": ").append(wEnd).append("},\n");
+        }
         // summary
         List<Long> perRequestMs = new ArrayList<>();
         long maxPerRequest = 0L;
@@ -1460,6 +1565,8 @@ final class Report {
                 .append(", \"agentInternalContentionEvents\": ").append(a.agentInternalContentionEvents)
                 .append(", \"agentInternalContentionBlockedMs\": ").append(a.agentInternalContentionNanos / 1_000_000L)
                 .append(", \"totalBlockEvents\": ").append(a.attributedEvents + a.taskEvents + a.agentInternalEvents + a.unattributed.size())
+                .append(", \"inScopeBlockEvents\": ").append(a.inScopeEvents)
+                .append(", \"inScopeBlockedMs\": ").append(a.inScopeNanos / 1_000_000L)
                 .append(", \"blockedMs\": ").append(a.attributedNanos / 1_000_000L)
                 .append(", \"blockedMsPerRequestP95\": ").append(percentile(perRequestMs, 95))
                 .append(", \"blockedMsPerRequestP99\": ").append(percentile(perRequestMs, 99))
@@ -1471,6 +1578,15 @@ final class Report {
                 .append(", \"unattributedMs\": ").append(a.unattributedNanos / 1_000_000L)
                 .append(", \"parallelism\": ").append(a.info != null ? a.info.parallelism : 0)
                 .append(", \"poolSize\": ").append(a.info != null ? a.info.poolSize : 0)
+                .append("},\n");
+        // descartes por bucket (aditivo, D-34): non-worker-thread nunca entra em unattributed
+        sb.append("  \"discarded\": {\"belowThreshold\": ").append(a.discarded.getOrDefault("below-threshold", 0L))
+                .append(", \"poolOutOfScope\": ").append(a.discarded.getOrDefault("pool-out-of-scope", 0L))
+                .append(", \"outsideTask\": ").append(a.discarded.getOrDefault("outside-task", 0L))
+                .append(", \"noSnapshot\": ").append(a.discarded.getOrDefault("no-snapshot", 0L))
+                .append(", \"nonWorkerThread\": ").append(a.discarded.getOrDefault("non-worker-thread", 0L))
+                .append(", \"idleWorker\": ").append(a.discarded.getOrDefault("idle-worker", 0L))
+                .append(", \"endpointFiltered\": ").append(a.discarded.getOrDefault("endpoint-filtered", 0L))
                 .append("},\n");
         // endpoints
         List<EndpointAgg> eps = new ArrayList<>(a.endpoints.values());
