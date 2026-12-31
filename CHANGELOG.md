@@ -2,9 +2,11 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e SemVer enquanto `0.y.z`.
 
-## [Não publicado] — develop (0.3.0-SNAPSHOT)
+## [0.3.0] — 2026-12-31
 
-> **Aviso sobre 0.2.0:** a versão 0.2.0 publicada no Maven Central tem a corrida de shutdown do JFR (D-28): com `jfr.dumpPeriod > 0` (padrão 1m), `setDumpOnExit(true)` disputa com o hook de parada e o `agent.jfr` pode sair com 0 bytes (`Missing chunkfile when writing recording`). A correção está em `develop` e no patch `hotfix/0.2.1` (não publicado; aguardando decisão de release).
+Release 0.3.0: consolida o trabalho de `develop` sobre o hotfix 0.2.1 — confiabilidade do sinal de starvation (evidência por amostras, sondagem periódica, `kind` por evidência), rede de segurança `jfr-simultaneous` no gate, integração de starvation no CI e correções da revisão por pares (D-33 a D-38).
+
+> **Publicação no Maven Central:** a última versão publicada é a 0.2.1 (corrige a corrida de shutdown do JFR da 0.2.0, D-28). Os artefatos 0.3.0 deste changelog são publicados pelo fluxo da seção "Publicação no Maven Central (release)" do `CONTRIBUTING.md` (`./mvnw -Prelease deploy` + confirmação no Central Portal).
 
 ### Adicionado
 - Agente: evento `CpDTaskStart` no início do `doExec` (pareamento exato start↔exec; tarefa em andamento vira parcial até o fim da gravação) e evidência por amostragem no `CpDStarvation` (`samples`, `blockedSamples`, `blockedThreadCount`, `requiredBlockedWorkers`, `blockedStacks`) — D-33.
@@ -29,11 +31,27 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 - Starvation: confirmação por eventos com limiar calibrado e `blockedRatio` (D-22/D-25); help-join grava `CpDTaskExec` na thread chamadora (D-24); gate fail-safe com `task.eventMode=off` e clamp de `task.minDuration` (D-27).
 - CI: job `Verify (JDK 17/21/25/26)` roda `./mvnw -B verify` e valida o JSON contra `report-schema-v1.json` (D-30).
 
-### Limitações conhecidas (develop, D-35/D-36/D-37)
+### Limitações conhecidas (0.3.0, D-35/D-36/D-37)
 - O limiar de 80% das amostras continua sem held-out independente (pendência P1): a fronteira 4/5 é testada e os cenários `sleep`/`nativeio`/`cpu-then-nativeio`/`selector`/`cpu-full` rodam em CI, mas não substituem um dataset externo não usado no ajuste. As ~81 amostras de I/O nativo inferidas no run1 (200/281 = 71,2%) não foram recontadas no JFR antigo; a regressão é coberta pelo cenário `nativeio`. A allow-list de I/O nativo cobre topo nativo de E/S (socket/arquivo/canal/poll/seletor); bloqueio nativo fora dessa lista (ex.: syscall próprio via FFM/JNI, ou outro JDK com frames diferentes) não é reconhecido. A rede de segurança `jfr-simultaneous` (D-38) reutiliza o limiar calibrado de workers e o `minDuration` padrão (500 ms), mas também não foi calibrada em dataset externo; o JFR só grava o evento de bloqueio ao concluir a chamada, então bloqueios ainda em andamento no kill abrupto não entram na simultaneidade medida (o trecho é um limite inferior).
 - O sampler chama `Thread.getAllStackTraces()` a cada amostra durante episódio ativo e, fora de episódio, no máximo uma vez a cada `max(1 s, 4×intervalo)` enquanto houver worker ativo (em CPU contínua, ~1 coleta/s); falha nessa coleta (`-1`) ignora o tick — amostras podem faltar no episódio, sem contar 0 falso.
 - Tarefas parciais/pareamento usam o fim da gravação global (multi-arquivo/corte no meio de `doExec`), e a duração de blocos sintéticos é aproximada em ms (interseção episódio × tarefa parcial).
 - `scripts/verify-starvation-integration.sh` depende de `kill -9` por PID (fallback `taskkill` via `/proc/<pid>/winpid` no Windows), `grep -E`, `sleep 3` depois de `BLOCKING` (além da espera por `READY`/`BLOCKING`) e tempos de ~4–8 s por cenário; em runner muito lento pode exigir ajuste de tempo. O check `Starvation integration (JDK 21)` ainda não é required nos rulesets (ação manual no GitHub; ver D-30/D-32). Os demais itens de held-out/JMC/soak seguem pendentes.
+
+## [0.2.1] — 2026-12-31
+
+Hotfix da linha 0.2.x (D-28/D-31): corrige a corrida de shutdown do JFR e destrava o CI.
+
+### Corrigido
+- Agente: corrida de shutdown do JFR (D-28) — `setDumpOnExit(true)` removido de `JfrRecorder`; com `jfr.dumpPeriod > 0` (padrão 1m) o `agent.jfr` podia sair com 0 bytes (`Missing chunkfile when writing recording`). O hook próprio de parada continua escrevendo o destino e o dump periódico cobre morte abrupta; teste de soak `JfrRecorderShutdownTest`.
+- CI: gate M0 na `main` (YAML `on:` sem aspas e exceções internas do JDK capturadas) — mudança só de CI, sem efeito nos artefatos publicados.
+
+### Publicado no Maven Central
+- `io.github.luanvalente:commonpool-doctor-parent:0.2.1` (POM pai)
+- `io.github.luanvalente:commonpool-doctor-bootstrap:0.2.1`
+- `io.github.luanvalente:commonpool-doctor-agent:0.2.1`
+- `io.github.luanvalente:commonpool-doctor-cli:0.2.1`
+- `io.github.luanvalente:commonpool-doctor-junit:0.2.1`
+- `commonpool-doctor-demo` não é publicado.
 
 ## [0.2.0] — 2026-12-30
 
@@ -79,4 +97,6 @@ Custo do agente no fork de filho ~250–300 ns; `cpuStream` dentro do ruído (er
 - Attach MAP no meio da carga não atribui tarefas já em execução.
 - Propagação OTel sem teste ponta a ponta (CTX-10/INS-13 sem agente OTel local).
 
+[0.2.1]: https://github.com/LuanValente/commonpool-doctor/releases/tag/v0.2.1
+[0.3.0]: https://github.com/LuanValente/commonpool-doctor/releases/tag/v0.3.0
 [0.2.0]: https://github.com/LuanValente/commonpool-doctor/releases/tag/v0.2.0
