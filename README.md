@@ -114,4 +114,4 @@ Matrizes M1 e M2 nos JDKs 17/21/25/26 (premain FIELD e attach MAP) em `reports/m
 
 ## Licenca
 
-Apache License 2.0 - Copyright 2026 Valentedev. Veja LICENSE e NOTICE.
+Apache License 2.0 - Copyright 2026 Luan Valente. Veja LICENSE e NOTICE.
