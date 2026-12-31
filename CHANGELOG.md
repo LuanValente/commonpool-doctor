@@ -4,13 +4,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 
 ## [Não publicado] — develop (0.4.0-SNAPSHOT)
 
-Sem mudanças registradas ainda.
+### Documentação
+- 0.3.0 publicada no Maven Central (31/12/2026): deployment `9076e669-f75c-411f-877b-7b5fe62b1701` publicado no Central Portal; os 5 artefatos (`parent`, `bootstrap`, `agent`, `cli`, `junit`; `demo` excluído) já resolvem em `repo1.maven.org` com `latest=0.3.0`. README, a nota da seção 0.3.0 e a GitHub Release atualizados; nenhuma mudança de código.
 
 ## [0.3.0] — 2026-12-31
 
 Release 0.3.0: consolida o trabalho de `develop` sobre o hotfix 0.2.1 — confiabilidade do sinal de starvation (evidência por amostras, sondagem periódica, `kind` por evidência), rede de segurança `jfr-simultaneous` no gate, integração de starvation no CI e correções da revisão por pares (D-33 a D-38).
 
-> **Publicação no Maven Central:** a última versão publicada é a 0.2.1 (corrige a corrida de shutdown do JFR da 0.2.0, D-28). Os artefatos 0.3.0 deste changelog são publicados pelo fluxo da seção "Publicação no Maven Central (release)" do `CONTRIBUTING.md` (`./mvnw -Prelease deploy` + confirmação no Central Portal).
+> **Publicação no Maven Central:** 0.3.0 publicada em 31/12/2026 (deployment `9076e669-f75c-411f-877b-7b5fe62b1701`; 5 artefatos: `parent`, `bootstrap`, `agent`, `cli`, `junit`; `demo` excluído). A 0.2.1 é a release anterior (corrige a corrida de shutdown do JFR da 0.2.0, D-28).
 
 ### Adicionado
 - Agente: evento `CpDTaskStart` no início do `doExec` (pareamento exato start↔exec; tarefa em andamento vira parcial até o fim da gravação) e evidência por amostragem no `CpDStarvation` (`samples`, `blockedSamples`, `blockedThreadCount`, `requiredBlockedWorkers`, `blockedStacks`) — D-33.
