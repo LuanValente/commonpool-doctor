@@ -470,4 +470,54 @@ a pilha tem frames do agente no topo mas também um frame de aplicação abaixo
 frame de aplicação), 1 evento de ~33 ms foi atribuído L1 e contou no gate em
 `lote1-socket-short` e `lote1-minduration`. É o custo do próprio agente medido como
 bloqueio da requisição; a regra atual foi mantida porque há teste sintético
-(`recordToolThenAppDump`) que fixa esse comportamento de propósito.
+(`recordToolThenAppDump`) que fixava esse comportamento de propósito — **resolvido no Lote 2 (D-29)**.
+
+## Lote 2 - contenção do agente na thread chamadora (D-29)
+
+Revisão da limitação residual do Lote 1: um evento agora é AGENT-INTERNAL
+quando o primeiro frame não-JDK da pilha pertence a
+`dev.commonpooldoctor.agent.*`/`dev.commonpooldoctor.bootstrap.*`, mesmo
+com frames de aplicação abaixo (caso do help-join que chama o agente e espera
+o `emit`). O sleep periódico (`sleepQuietly`/`dumpLoop`) continua em
+`agentInternalIdle`; o resto vai para `agentInternalContention`. Sem mudança de
+schema (`schemaVersion` continua `1`).
+
+Testes: `./mvnw -B verify` (JDK 21 Temurin) BUILD SUCCESS — 32 testes
+(bootstrap 8, agent 10 = 9 `ConfigTest` + 1 `TaskListenerImplTest`, cli 22 =
+5 `MainM2Test` + 3 `MainTest` + 10 `NoContextAttributionTest` +
+4 `StarvationConfirmationTest`, junit 2). `NoContextAttributionTest` separa
+(a) contenção na thread chamadora com frame de app abaixo → interno, gate PASS
+e (b) bloqueio de app com frame de app no topo → L2 com `topFrame` da app.
+
+### Reanálise dos recordings do Lote 1 com o CLI novo
+
+`reanalyze-lote1.ps1` (os 10 casos da tabela anterior) ficou idêntico ao Lote 1;
+os casos afetados são os artefatos vivos `lote1-*`:
+
+| caso | L1 antes | L1 depois | internos (ocioso + contenção) | gate |
+|---|---|---|---|---|
+| lote1-socket-short | 23 | 22 | 113 = 106 (11545 ms) + 7 (232 ms) | FAIL 22 |
+| lote1-minduration | 15 | 14 | 139 = 132 (14905 ms) + 7 (381 ms) | FAIL 14 |
+| lote1-jenkins | 56 | 56 | 369 = 364 (40642 ms) + 5 (1225 ms) | FAIL 56 |
+| lote1-eventmode-off | 0 | 0 | 108 = 108 (11751 ms) + 0 (0 ms) | FAIL (degradado, 53 sem tarefa) |
+
+Reanálise dos 10 casos do Lote 1: m1 7 L1 / 6 internos, m2-attach 7 / 47,
+stress-map3 80 / 318, case-01 49 / 367, case-02 0 / 347, case-03 56 / 376,
+case-04 0 / 325, case-05 48 / 354, case-06 7 / 347, p6-socket-short 19 / 100 —
+todos com a mesma divisão ocioso+contenção do Lote 1 e `SCHEMA_VALID`.
+
+### Execuções vivas novas (agente + CLI recompilados, JDK 21 Temurin)
+
+Artefatos em `artifacts/lote1-*` (ignorados); todos com encerramento normal,
+`SCHEMA_VALID`, gate `FAIL` pelos bloqueios reais.
+
+| cenário | configuração | L1 | gate | internos (ocioso + contenção) | starvation | observação |
+|---|---|---|---|---|---|---|
+| lote1-socket-short | `-Kind socket -N 14 -BlockMs 1000 -Propagate mdc` | 21 | FAIL 21 | 122 = 115 (12674 ms) + 7 (210 ms) | SATURATED 7/5 confirmado | primitivo `SocketInputStream.read` em 14 eventos; `agent.jfr` 362 847 bytes |
+| lote1-minduration | ratelimit curto + `task.minDuration=5000ms` | 14 | FAIL 14 | 110 = 103 (11165 ms) + 7 (244 ms) | BLOCKED_ALL 7/5 confirmado | primitivo `Thread.afterSleep`; `agent.jfr` 349 278 bytes |
+
+Os números variam entre execuções (quantidade de eventos de contenção do
+`emit` depende do timing); a contenção do agente não entra mais em L1/gate.
+Limitações residuais: a contenção interna não é atribuída a request/tarefa
+(fica fora do gate por definição); a passagem real no JMC GUI e a validação
+held-out do limiar de starvation continuam no backlog P1.
