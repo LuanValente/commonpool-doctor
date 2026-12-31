@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  * inicio/fim/latencia e o resumo HARNESS de MDC devolvido no JSON.
  */
 public class LoadClient {
-    private static final Pattern NUM = Pattern.compile("\"(mdcOk|mdcEmpty|mdcMismatch|errors|durationMs)\"\\s*:\\s*(\\d+)");
+    private static final Pattern NUM = Pattern.compile("\"(mdcOk|mdcEmpty|mdcMismatch|otelOk|otelEmpty|otelMismatch|errors|durationMs)\"\\s*:\\s*(\\d+)");
     private static final Pattern STR = Pattern.compile("\"afterJoin\"\\s*:\\s*\"([^\"]*)\"");
 
     public static void main(String[] args) throws Exception {
@@ -62,7 +62,7 @@ public class LoadClient {
                 return sb.toString();
             }));
         }
-        StringBuilder all = new StringBuilder("requestId,seq,startMs,latencyMs,status,durationMs,mdcOk,mdcEmpty,mdcMismatch,errors,afterJoin\n");
+        StringBuilder all = new StringBuilder("requestId,seq,startMs,latencyMs,status,durationMs,mdcOk,mdcEmpty,mdcMismatch,errors,afterJoin,otelOk,otelEmpty,otelMismatch\n");
         List<Long> latencies = new ArrayList<>();
         for (Future<String> f : futures) {
             String chunk = f.get();
@@ -87,6 +87,7 @@ public class LoadClient {
         }
         // resumo de MDC vindo das respostas
         long ok = 0, empty = 0, mismatch = 0, afterBad = 0;
+        long otelOk = 0, otelEmpty = 0, otelMismatch = 0;
         for (String line : all.toString().split("\n")) {
             if (line.startsWith("requestId")) continue;
             String[] p = line.split(",", -1);
@@ -96,8 +97,14 @@ public class LoadClient {
             mismatch += Long.parseLong(p[8]);
             String expected = p[0];
             if (!expected.equals(p[10])) afterBad++;
+            if (p.length >= 14) {
+                otelOk += Long.parseLong(p[11]);
+                otelEmpty += Long.parseLong(p[12]);
+                otelMismatch += Long.parseLong(p[13]);
+            }
         }
         System.out.printf("LOAD_MDC ok=%d empty=%d mismatch=%d afterJoinMismatch=%d%n", ok, empty, mismatch, afterBad);
+        System.out.printf("LOAD_OTEL ok=%d empty=%d mismatch=%d%n", otelOk, otelEmpty, otelMismatch);
     }
 
     private static String call(HttpClient client, String url, String requestId, int seq, long t0) {
@@ -117,11 +124,15 @@ public class LoadClient {
             long mismatch = num(body, "mdcMismatch");
             long errors = num(body, "errors");
             String after = str(body, "afterJoin");
+            long otelOk = num(body, "otelOk");
+            long otelEmpty = num(body, "otelEmpty");
+            long otelMismatch = num(body, "otelMismatch");
             return requestId + "," + seq + "," + start + "," + lat + "," + resp.statusCode()
-                    + "," + dur + "," + ok + "," + empty + "," + mismatch + "," + errors + "," + after;
+                    + "," + dur + "," + ok + "," + empty + "," + mismatch + "," + errors + "," + after
+                    + "," + otelOk + "," + otelEmpty + "," + otelMismatch;
         } catch (Exception e) {
             long lat = System.currentTimeMillis() - t0 - start;
-            return requestId + "," + seq + "," + start + "," + lat + ",ERR,0,0,0,0,1,";
+            return requestId + "," + seq + "," + start + "," + lat + ",ERR,0,0,0,0,1,,0,0,0";
         }
     }
 

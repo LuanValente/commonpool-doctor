@@ -97,3 +97,54 @@ Overhead (CPU-only, n=56, 4 s, 1 request, `d-cpu` vs `h-overhead-noagent`):
 - Bucket interno contém o sleep periódico do sampler; texto atual do relatório é enganoso.
 - Episódios `SATURATED` com `peakQueued=0` em cenários sem starvation real (CPU e socket).
 - OTel ainda não validado (Fase 2); `propagate=otel` não foi exercitado aqui.
+
+
+## Fase 2 - OpenTelemetry real em dual-agent
+
+Ambiente: `opentelemetry-javaagent` 2.34.0 (`reports/validation/phase-m3/otel/`, ignorado no git),
+harness com `io.opentelemetry:opentelemetry-api:1.69.1` no classpath do app (necessário para
+`Span.current()` do app enxergar o contexto; sem a API no app, o OTel agent sombreia a API e a
+sonda vê `parent=null`). Exporter `logging` (sem rede), cenário `ratelimit` n=14 block=1000/500,
+1 request sequencial.
+
+| cenário | ordem | LOAD_OTEL | LOAD_MDC | L1 (ms) | internos | não atribuídos | traceId no request | gate |
+|---|---|---|---|---|---|---|---|---|
+| p2-otel-only (controle, sem doctor) | — | ok=14 empty=0 | ok=1 empty=13 | — | — | — | — | — |
+| p2-doctor-otel | doctor primeiro | ok=14 empty=0 | ok=2 empty=12 | 12 (12229) | 221 | 74 | `fb195a26...` | FAIL 12 |
+| p2-otel-doctor | OTel primeiro | ok=14 empty=0 | ok=2 empty=12 | 12 (12213) | 127 | 41 | `5122537d...` | FAIL 12 |
+| p2-all-doctor-otel (`propagate=all`, 500ms) | doctor primeiro | ok=14 empty=0 | ok=14 empty=0 | 12 (6142) | 163 | 74 | `1aec2561...` | FAIL 12 |
+| p2-all-otel-doctor (`propagate=all`, 500ms) | OTel primeiro | ok=14 empty=0 | ok=14 empty=0 | 12 (6244) | 104 | 34 | `74f32261...` | FAIL 12 |
+| p2-idle-dual (10s, `propagate=all`) | doctor primeiro | — | — | 0 | 312 | 383 | — | PASS |
+
+Todos os `report.json` validam contra `report-schema-v1.json`; `app.err` sem
+`NoClassDefFoundError`/`UnsupportedOperationException` nas execuções finais. O
+`report-requests.json` (CLI `report --requests --format json`) mostra `requestId`, `traceId`,
+`endpoint` e `blockedMs`.
+
+### Achados e correções da Fase 2
+
+1. **Doctor primeiro (FIELD) quebrava o OTel**: o OTel adiciona virtual fields em
+   `ForkJoinTask` (e outras classes do JDK) por retransformação; o campo `$cpd$ctx` do modo
+   FIELD fazia o lote de 17 classes falhar com `UnsupportedOperationException: attempted to
+   change the schema (add/remove fields)`, deixando `Servlet5Singletons` sem classe e a
+   resposta HTTP vazia (200, corpo vazio). Controle isolou: `enabled=false` e `mode=map`
+   funcionavam; só FIELD quebrava. Correção (D-19): em `mode=auto`, a presença de outro
+   `-javaagent` força MAP. Verificado nas duas ordens, com `mode=MAP` no banner.
+2. **API OTel 1.69.1 sem `Span.getAttribute`**: o `OtelHandles.resolve` desligava os
+   handles completos em `NoSuchMethodException` e o `traceId` saía `null`. Correção (D-20):
+   `traceId`/`spanId`/`context` sempre resolvidos; endpoint por atributo do span é opcional.
+   Endpoint segue disponível via MDC quando o app publica (harness publica `endpoint`), ou
+   via atributo em APIs antigas do OTel.
+3. **API OTel no classpath do app**: sem `opentelemetry-api` no app, `Span.current()` do
+   app não vê o contexto (o OTel agent só expõe a API sombreada para instrumentação);
+   adicionada ao harness. O agente commonpool-doctor continua sem dependência de compilação
+   de OTel.
+4. **Ordem dos agentes**: após a correção, as duas ordens funcionam e ambas resultam em
+   `mode=MAP` com OTel. `WAIT`: `-OtelFirst` também aciona o aviso de "outro javaagent"
+   porque a detecção é genérica (qualquer outro `-javaagent`), não específica de OTel.
+
+Classificação do critério "funciona com OpenTelemetry real": **atende** após as correções
+(propagação de contexto para todos os 14 workers, `traceId`/`spanId` no evento e no JSON,
+atribuição L1 com endpoint, sem erros de classloading, sem rede), com a ressalva de que o
+modo FIELD não é usado quando há outro javaagent e de que endpoint por atributo de span
+depende da API antiga do OTel (MDC continua sendo o caminho principal para endpoint).

@@ -70,7 +70,8 @@ public class RepairController {
         MDC.put("requestId", requestId);
         MDC.put("endpoint", "GET /orders/repair");
         long t0 = System.nanoTime();
-        log.info("repair start kind={} n={} blockMs={}", kind, n, blockMs);
+        String parentTrace = OtelProbe.currentTraceId();
+        log.info("repair start kind={} n={} blockMs={} trace={}", kind, n, blockMs, parentTrace);
 
         // chamada sequencial de controle no mesmo endpoint
         try {
@@ -83,6 +84,9 @@ public class RepairController {
         final AtomicInteger empty = new AtomicInteger();
         final AtomicInteger mismatch = new AtomicInteger();
         final AtomicInteger errors = new AtomicInteger();
+        final AtomicInteger otelOk = new AtomicInteger();
+        final AtomicInteger otelEmpty = new AtomicInteger();
+        final AtomicInteger otelMismatch = new AtomicInteger();
 
         if ("lock".equals(kind)) {
             LockScenario.startHolder(blockMs);
@@ -95,6 +99,14 @@ public class RepairController {
                 ok.incrementAndGet();
             } else {
                 mismatch.incrementAndGet();
+            }
+            String taskTrace = OtelProbe.currentTraceId();
+            if (taskTrace == null) {
+                otelEmpty.incrementAndGet();
+            } else if (parentTrace != null && taskTrace.equals(parentTrace)) {
+                otelOk.incrementAndGet();
+            } else {
+                otelMismatch.incrementAndGet();
             }
             if (taskLogs && (i == 0 || i % 7 == 0)) {
                 log.info("task i={} requestId={}", i, current);
@@ -112,6 +124,8 @@ public class RepairController {
         long durationMs = (System.nanoTime() - t0) / 1_000_000L;
         System.out.printf("HARNESS_MDC requestId=%s kind=%s n=%d blockMs=%d ok=%d empty=%d mismatch=%d errors=%d afterJoin=%s durationMs=%d%n",
                 requestId, kind, n, blockMs, ok.get(), empty.get(), mismatch.get(), errors.get(), afterJoin, durationMs);
+        System.out.printf("HARNESS_OTEL requestId=%s parent=%s ok=%d empty=%d mismatch=%d%n",
+                requestId, parentTrace, otelOk.get(), otelEmpty.get(), otelMismatch.get());
         System.out.flush();
         log.info("repair done kind={} durationMs={}", kind, durationMs);
         MDC.clear();
@@ -127,6 +141,10 @@ public class RepairController {
         m.put("mdcMismatch", mismatch.get());
         m.put("errors", errors.get());
         m.put("afterJoin", afterJoin);
+        m.put("otelParent", parentTrace);
+        m.put("otelOk", otelOk.get());
+        m.put("otelEmpty", otelEmpty.get());
+        m.put("otelMismatch", otelMismatch.get());
         return m;
     }
 

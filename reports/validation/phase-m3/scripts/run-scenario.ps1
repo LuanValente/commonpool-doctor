@@ -14,7 +14,10 @@ param(
   [string]$AgentJar = "",
   [string]$CliJar = "",
   [switch]$NoAgent,
-  [switch]$OtelBothOrders
+  [switch]$OtelBothOrders,
+  [string]$OtelJar = "",
+  [switch]$OtelFirst,
+  [string]$OtelExporter = "none"
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,9 +43,21 @@ if (-not $NoAgent) {
   $agentArg = "-javaagent:$AgentJar=jfr.file=$jfr,propagate=$Propagate,starvation.interval=100ms,starvation.minDuration=500ms$ExtraAgentArgs"
 }
 
-function Start-Harness([string]$agentArg, [int]$port, [string]$stdout, [string]$stderr) {
+$otelArg = ""
+$otelProps = @()
+if ($OtelJar) {
+  $otelArg = "-javaagent:$OtelJar"
+  $otelProps = @("-Dotel.service.name=phase-m3-harness", "-Dotel.traces.exporter=$OtelExporter", "-Dotel.metrics.exporter=none", "-Dotel.logs.exporter=none", "-Dotel.javaagent.debug=false")
+}
+$jvmAgents = @()
+if ($OtelFirst -and $otelArg) { $jvmAgents += $otelProps; $jvmAgents += $otelArg }
+if ($agentArg) { $jvmAgents += $agentArg }
+if (-not $OtelFirst -and $otelArg) { $jvmAgents += $otelProps; $jvmAgents += $otelArg }
+Set-Content -Path (Join-Path $out "agents.txt") -Value ($jvmAgents -join [Environment]::NewLine)
+
+function Start-Harness([string[]]$jvmArgs, [int]$port, [string]$stdout, [string]$stderr) {
   $args = @()
-  if ($agentArg) { $args += $agentArg }
+  if ($jvmArgs) { $args += $jvmArgs }
   $args += "-jar", $harnessJar, "--server.port=$port"
   return Start-Process -FilePath $java -ArgumentList $args -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 }
@@ -59,7 +74,7 @@ function Wait-Health([int]$port, [int]$seconds) {
   return $false
 }
 
-$app = Start-Harness $agentArg $Port $appOut $appErr
+$app = Start-Harness $jvmAgents $Port $appOut $appErr
 $pid_ = $app.Id
 $healthy = Wait-Health $Port 60
 if (-not $healthy) {
@@ -120,11 +135,13 @@ if (-not (Test-Path $jfr)) {
 $reportTxt = Join-Path $out "report.txt"
 $reportJson = Join-Path $out "report.json"
 $reportReq = Join-Path $out "report-requests.txt"
+$reportReqJson = Join-Path $out "report-requests.json"
 $gateTxt = Join-Path $out "gate.txt"
 
 & $java -jar $CliJar report $jfr *> $reportTxt
 & $java -jar $CliJar report $jfr --format json *> $reportJson
 & $java -jar $CliJar report $jfr --requests *> $reportReq
+& $java -jar $CliJar report $jfr --requests --format json *> $reportReqJson
 & $java -jar $CliJar gate $jfr --fail-over blockedEvents=0 *> $gateTxt
 $gateExit = $LASTEXITCODE
 Set-Content -Path (Join-Path $out "gate.exit") -Value $gateExit

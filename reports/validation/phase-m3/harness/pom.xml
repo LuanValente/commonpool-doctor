@@ -25,6 +25,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <!-- API OTel no app (como um app real que usa a API); o javaagent OTel faz o bridge do contexto. -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-api</artifactId>
+      <version>1.69.1</version>
+    </dependency>
   </dependencies>
   <build>
     <plugins>
