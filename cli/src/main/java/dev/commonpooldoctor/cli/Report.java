@@ -103,6 +103,12 @@ final class Report {
         int runningAtPeak;
         long stealDelta;
         boolean partial;
+        /** Confirmado por eventos: >= parallelism-1 workers distintos bloqueados sobrepostos ao episodio. */
+        boolean confirmed;
+        /** Workers distintos com evento de bloqueio JFR (nao ocioso) sobreposto ao episodio. */
+        int blockedWorkers;
+        /** Minimo de workers bloqueados exigido para confirmar: parallelism - 1. */
+        int requiredBlockedWorkers;
     }
 
     private static final Set<String> BLOCK_EVENTS = Set.of(
@@ -536,6 +542,7 @@ final class Report {
         long unattributedNanosTotal = 0L;
         for (Block b : unattributed) { unattributedNanosTotal += b.durationNanos; }
         List<StarvationEpisode> episodes = mergeEpisodes(rawEpisodes);
+        confirmEpisodes(episodes, blocks, info);
         Analysis analysis = new Analysis();
         analysis.files = files; analysis.opts = opts; analysis.info = info; analysis.tasks = tasks;
         analysis.endpoints = endpoints; analysis.requests = requests;
@@ -972,8 +979,11 @@ final class Report {
         sb.append("Bloqueio por request (p95 / p99) ...... ").append(percentile(perRequestMs, 95)).append(" ms / ")
                 .append(percentile(perRequestMs, 99)).append(" ms (contexto apenas)\n");
         sb.append("Requests afetados ..................... ").append(requests.size()).append("\n");
+        long confirmedEpisodes = countConfirmed(episodes);
         sb.append("Episodios de starvation ............... ").append(episodes.size())
-                .append(" (BLOCKED_ALL ").append(countKind(episodes, 0)).append(", SATURATED ").append(countKind(episodes, 1)).append(")\n");
+                .append(" (BLOCKED_ALL ").append(countKind(episodes, 0)).append(", SATURATED ").append(countKind(episodes, 1))
+                .append("; confirmados ").append(confirmedEpisodes)
+                .append(", candidatos ").append(episodes.size() - confirmedEpisodes).append(")\n");
         sb.append("Nao atribuido ......................... ").append(unattributed.size()).append(" eventos / ")
                 .append(unattributedNanos / 1_000_000L).append(" ms\n");
         if (info != null) {
@@ -1067,6 +1077,8 @@ final class Report {
                         .append(" parallelism=").append(ep.parallelism)
                         .append(" poolSize=").append(ep.poolSize);
                 if (ep.partial) sb.append(" partial");
+                sb.append(" workersBloqueados=").append(ep.blockedWorkers).append("/").append(ep.requiredBlockedWorkers)
+                        .append(ep.confirmed ? " confirmado" : " candidato (nao confirmado)");
                 sb.append("\n");
             }
         }
@@ -1143,6 +1155,15 @@ final class Report {
             sb.append("atribuidos: ").append(attributedEvents + taskEvents).append("\n");
             sb.append("bucket AGENT-INTERNAL (frames so do agente, fora do gate): ").append(agentInternalEvents).append(" eventos / ")
                     .append(agentInternalNanos / 1_000_000L).append(" ms; bloqueios nivel 2 sao agrupados por assinatura do topFrame e mostram o 2o frame da aplicacao como chamado por\n");
+            sb.append("starvation: episodio do sampler e candidato; so fica confirmado quando pelo menos parallelism-1 workers distintos do commonPool (parallelism >= 2) tem evento de bloqueio JFR nao ocioso (awaitWork excluido) sobreposto a janela do episodio; eventos de qualquer camada contam; candidato fica visivel no JSON e no texto, mas nao e confirmado; starvation nao altera o gate\n");
+            for (StarvationEpisode ep : episodes) {
+                sb.append("episodio ").append(kindName(ep.kind)).append(" em ").append(formatEpochMs(ep.startMs))
+                        .append(" (").append(ep.durationMs).append(" ms): ")
+                        .append(ep.confirmed ? "confirmado" : "candidato")
+                        .append(" (workers bloqueados distintos ").append(ep.blockedWorkers)
+                        .append(", minimo ").append(ep.requiredBlockedWorkers)
+                        .append(", parallelism ").append(ep.parallelism).append(")\n");
+            }
         }
         return sb.toString();
     }
@@ -1187,6 +1208,60 @@ final class Report {
             out.add(e);
         }
         return out;
+    }
+
+    /**
+     * Confirmacao por eventos (D-22): um episodio candidato do sampler so vira
+     * confirmado quando eventos de bloqueio JFR (nao ociosos) de pelo menos
+     * {@code parallelism - 1} workers distintos do commonPool se sobrepoem a
+     * janela do episodio. Eventos de qualquer camada contam (nivel 1, nivel 2 ou
+     * nao atribuido): a confirmacao olha o fato de o worker estar bloqueado, nao
+     * a atribuicao. Nunca altera gate nem buckets.
+     */
+    static void confirmEpisodes(List<StarvationEpisode> episodes, List<Block> blocks, AgentInfo info) {
+        if (episodes == null) {
+            return;
+        }
+        for (StarvationEpisode e : episodes) {
+            int parallelism = e.parallelism > 0 ? e.parallelism : (info != null ? info.parallelism : 0);
+            int required = parallelism > 1 ? parallelism - 1 : 0;
+            e.requiredBlockedWorkers = required;
+            java.util.Set<String> workers = new java.util.HashSet<>();
+            long epStartNanos = e.startMs * 1_000_000L;
+            long epEndNanos = epStartNanos + Math.max(0L, e.durationMs) * 1_000_000L;
+            if (required > 0 && blocks != null) {
+                for (Block b : blocks) {
+                    if (!isCommonWorker(b) || b.isIdleWait()) {
+                        continue;
+                    }
+                    long bStart = b.startNanos;
+                    long bEnd = Math.max(b.startNanos, b.endNanos);
+                    if (bEnd >= epStartNanos && bStart <= epEndNanos) {
+                        workers.add(b.threadName);
+                    }
+                }
+            }
+            e.blockedWorkers = workers.size();
+            e.confirmed = required > 0 && e.blockedWorkers >= required;
+        }
+    }
+
+    private static boolean isCommonWorker(Block b) {
+        if (b == null || b.threadName == null) {
+            return false;
+        }
+        if (b.threadName.contains("ForkJoinPool.commonPool-worker")) {
+            return true;
+        }
+        return b.workerThread() && !b.agentInternal && !b.threadName.contains("commonpool-doctor");
+    }
+
+    private static long countConfirmed(List<StarvationEpisode> episodes) {
+        long n = 0;
+        for (StarvationEpisode e : episodes) {
+            if (e.confirmed) n++;
+        }
+        return n;
     }
 
     private static long countKind(List<StarvationEpisode> episodes, int kind) {
@@ -1260,6 +1335,8 @@ final class Report {
                 .append(", \"blockedMsPerRequestP99\": ").append(percentile(perRequestMs, 99))
                 .append(", \"requestsAffected\": ").append(a.requests.size())
                 .append(", \"starvationEpisodes\": ").append(a.episodes.size())
+                .append(", \"starvationConfirmed\": ").append(countConfirmed(a.episodes))
+                .append(", \"starvationCandidates\": ").append(a.episodes.size() - countConfirmed(a.episodes))
                 .append(", \"unattributedEvents\": ").append(a.unattributed.size())
                 .append(", \"unattributedMs\": ").append(a.unattributedNanos / 1_000_000L)
                 .append(", \"parallelism\": ").append(a.info != null ? a.info.parallelism : 0)
@@ -1331,6 +1408,9 @@ final class Report {
                     .append(", \"runningAtPeak\": ").append(e.runningAtPeak)
                     .append(", \"stealDelta\": ").append(e.stealDelta)
                     .append(", \"partial\": ").append(e.partial)
+                    .append(", \"confirmed\": ").append(e.confirmed)
+                    .append(", \"blockedWorkers\": ").append(e.blockedWorkers)
+                    .append(", \"requiredBlockedWorkers\": ").append(e.requiredBlockedWorkers)
                     .append("}");
         }
         sb.append("],\n");

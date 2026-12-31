@@ -9,7 +9,8 @@ import jdk.jfr.StackTrace;
 /**
  * Episódio de starvation do commonPool (schema v1 — doc 07 §1.2).
  * Emitido pelo sampler no fim do episódio (e {@code partial=true} a cada
- * {@code starvation.maxEventInterval}); o CLI mescla parciais do mesmo início.
+ * {@code starvation.maxEventInterval}); o CLI mescla parciais do mesmo início e
+ * confirma ou mantém como candidato a partir dos eventos de bloqueio JFR (D-22).
  */
 @Name("dev.commonpooldoctor.CpDStarvation")
 @Category("commonpooldoctor")

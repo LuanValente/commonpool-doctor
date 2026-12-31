@@ -162,6 +162,12 @@
         "starvationEpisodes": {
           "type": "integer"
         },
+        "starvationConfirmed": {
+          "type": "integer"
+        },
+        "starvationCandidates": {
+          "type": "integer"
+        },
         "unattributedEvents": {
           "type": "integer"
         },
@@ -386,6 +392,15 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "blockedWorkers": {
+            "type": "integer"
+          },
+          "requiredBlockedWorkers": {
+            "type": "integer"
           }
         }
       }

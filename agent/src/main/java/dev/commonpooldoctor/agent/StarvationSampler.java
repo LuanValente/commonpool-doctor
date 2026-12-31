@@ -8,7 +8,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>Thread {@code Thread} simples (nunca um ForkJoinPool), nome
  * {@code commonpool-doctor-sampler}. A cada {@code starvation.interval} lê os
- * contadores do pool e classifica:
+ * contadores do pool e classifica o episódio como CANDIDATO: a confirmação por
+ * eventos (bloqueios JFR de >= parallelism-1 workers sobrepostos, D-22) é feita
+ * pelo CLI na análise do recording; o sampler não vê eventos JFR e nunca transforma
+ * classes de bloqueio. Classifica:
  * <ul>
  *   <li><b>BLOCKED_ALL</b>: {@code active >= 1 && running == 0 && queued > 0};</li>
  *   <li><b>SATURATED</b>: {@code active >= parallelism && parallelism > 1 && queuedTask > 0}.</li>
