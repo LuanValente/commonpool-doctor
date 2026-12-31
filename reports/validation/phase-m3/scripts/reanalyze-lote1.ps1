@@ -30,13 +30,13 @@ foreach ($i in $inputs) {
   $reportTxt = Join-Path $dir "report.txt"
   $reportJson = Join-Path $dir "report.json"
   $gateTxt = Join-Path $dir "gate.txt"
-  & $java -jar $CliJar report $i.path *> $reportTxt
-  & $java -jar $CliJar report $i.path --format json *> $reportJson
-  & $java -jar $CliJar gate $i.path --fail-over blockedEvents=0 *> $gateTxt
+  & $java -jar $CliJar report $i.path 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $reportTxt -Encoding UTF8
+  & $java -jar $CliJar report $i.path --format json 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $reportJson -Encoding UTF8
+  & $java -jar $CliJar gate $i.path --fail-over blockedEvents=0 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $gateTxt -Encoding UTF8
   $gateExit = $LASTEXITCODE
   Set-Content -Path (Join-Path $dir "gate.exit") -Value $gateExit
   $schemaOut = Join-Path $dir "schema.txt"
-  python -c "import json,jsonschema,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); d=json.load(open(sys.argv[2],encoding='utf-8')); jsonschema.validate(d,s); print('SCHEMA_VALID')" $schema $reportJson *> $schemaOut
+  python -c "import json,jsonschema,sys; s=json.load(open(sys.argv[1],encoding='utf-8-sig')); d=json.load(open(sys.argv[2],encoding='utf-8-sig')); jsonschema.validate(d,s); print('SCHEMA_VALID')" $schema $reportJson 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $schemaOut -Encoding UTF8
   $schemaText = (Get-Content $schemaOut -ErrorAction SilentlyContinue | Select-Object -First 1)
   Write-Host ("{0}\tgates={1}\tschema={2}" -f $i.name, $gateExit, $schemaText)
 }

@@ -138,17 +138,17 @@ $reportReq = Join-Path $out "report-requests.txt"
 $reportReqJson = Join-Path $out "report-requests.json"
 $gateTxt = Join-Path $out "gate.txt"
 
-& $java -jar $CliJar report $jfr *> $reportTxt
-& $java -jar $CliJar report $jfr --format json *> $reportJson
-& $java -jar $CliJar report $jfr --requests *> $reportReq
-& $java -jar $CliJar report $jfr --requests --format json *> $reportReqJson
-& $java -jar $CliJar gate $jfr --fail-over blockedEvents=0 *> $gateTxt
+& $java -jar $CliJar report $jfr 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $reportTxt -Encoding UTF8
+& $java -jar $CliJar report $jfr --format json 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $reportJson -Encoding UTF8
+& $java -jar $CliJar report $jfr --requests 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $reportReq -Encoding UTF8
+& $java -jar $CliJar report $jfr --requests --format json 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $reportReqJson -Encoding UTF8
+& $java -jar $CliJar gate $jfr --fail-over blockedEvents=0 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $gateTxt -Encoding UTF8
 $gateExit = $LASTEXITCODE
 Set-Content -Path (Join-Path $out "gate.exit") -Value $gateExit
 
 $schema = Join-Path $repo "cli\src\main\resources\dev\commonpooldoctor\cli\report-schema-v1.json"
 $schemaOut = Join-Path $out "schema.txt"
-python -c "import json,jsonschema,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); d=json.load(open(sys.argv[2],encoding='utf-8')); jsonschema.validate(d,s); print('SCHEMA_VALID')" $schema $reportJson *> $schemaOut
+python -c "import json,jsonschema,sys; s=json.load(open(sys.argv[1],encoding='utf-8-sig')); d=json.load(open(sys.argv[2],encoding='utf-8-sig')); jsonschema.validate(d,s); print('SCHEMA_VALID')" $schema $reportJson 2>&1 | ForEach-Object { "$_" } | Set-Content -Path $schemaOut -Encoding UTF8
 Write-Host "GATE_EXIT=$gateExit"
 Write-Host (Get-Content $schemaOut -ErrorAction SilentlyContinue | Select-Object -First 2 | Out-String).Trim()
 Write-Host "OUT=$out"
