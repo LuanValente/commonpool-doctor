@@ -27,9 +27,11 @@ final class BoundaryCapture {
     }
 
     static Supplier<Object> create(Config cfg) {
-        MethodHandle get = resolveMdcGet();
+        // Resolução lazy: em Spring Boot fat jar o app carrega SLF4J/OTel no
+        // LaunchedClassLoader (TCCL do request), invisível no premain (system loader).
+        final LazyMdc lazyMdc = new LazyMdc();
         boolean wantOtel = "otel".equals(cfg.propagate()) || "all".equals(cfg.propagate());
-        OtelHandles otel = wantOtel ? OtelHandles.resolve(cfg) : null;
+        final LazyOtel lazyOtel = wantOtel ? new LazyOtel(cfg) : null;
         final String[] requestIdKeys = cfg.mdcKeys("requestId");
         final String[] traceIdKeys = cfg.mdcKeys("traceId");
         final String[] spanIdKeys = cfg.mdcKeys("spanId");
@@ -37,6 +39,8 @@ final class BoundaryCapture {
 
         return () -> {
             try {
+                MethodHandle get = lazyMdc.handle();
+                OtelHandles otel = lazyOtel != null ? lazyOtel.handle() : null;
                 String requestId = firstNonNull(get, requestIdKeys);
                 if (requestId == null) {
                     requestId = sys(SYS_PREFIX + "requestId");
@@ -75,6 +79,47 @@ final class BoundaryCapture {
         };
     }
 
+    /** Resolve o MDC na primeira captura (thread de request, TCCL do app) e cacheia. */
+    private static final class LazyMdc {
+        private volatile MethodHandle handle;
+
+        MethodHandle handle() {
+            MethodHandle h = handle;
+            if (h != null) {
+                return h;
+            }
+            synchronized (this) {
+                if (handle == null) {
+                    handle = resolveMdcGet();
+                }
+                return handle;
+            }
+        }
+    }
+
+    /** Resolve os handles OTel na primeira captura e cacheia. */
+    private static final class LazyOtel {
+        private final Config cfg;
+        private volatile OtelHandles handles;
+
+        LazyOtel(Config cfg) {
+            this.cfg = cfg;
+        }
+
+        OtelHandles handle() {
+            OtelHandles h = handles;
+            if (h != null) {
+                return h;
+            }
+            synchronized (this) {
+                if (handles == null) {
+                    handles = OtelHandles.resolve(cfg);
+                }
+                return handles;
+            }
+        }
+    }
+
     /** Handles OTel resolvidos uma vez (fora do hook); tudo via reflexão no app loader. */
     static final class OtelHandles {
         private final MethodHandle contextCurrent;
@@ -96,8 +141,8 @@ final class BoundaryCapture {
 
         static OtelHandles resolve(Config cfg) {
             try {
-                ClassLoader app = ClassLoader.getSystemClassLoader();
-                if (app.getResource("io/opentelemetry/context/Context.class") == null) {
+                ClassLoader app = AppClassResolver.find("io/opentelemetry/context/Context.class");
+                if (app == null) {
                     return null;
                 }
                 Class<?> ctx = Class.forName("io.opentelemetry.context.Context", false, app);
@@ -180,9 +225,9 @@ final class BoundaryCapture {
 
     private static MethodHandle resolveMdcGet() {
         try {
-            ClassLoader app = ClassLoader.getSystemClassLoader();
+            ClassLoader app = AppClassResolver.find(MDC_RESOURCE);
             // Evita ClassNotFoundException (e log em -Xlog:exceptions) quando não há SLF4J.
-            if (app.getResource(MDC_RESOURCE) == null) {
+            if (app == null) {
                 return null;
             }
             Class<?> mdc = Class.forName(MDC_CLASS, false, app);

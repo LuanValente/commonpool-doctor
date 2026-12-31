@@ -1,0 +1,99 @@
+# Validação phase-m3 — Fases 0 e 1 (harness Spring Boot + MDC)
+
+Harness **fora** dos módulos publicados (não entra em nenhum jar). App Spring Boot 3.4.0
+executável (fat jar), Java 21 Temurin, cliente de carga próprio, 3 `jcmd Thread.print`
+durante a carga, shutdown limpo via `/admin/exit` para o hook gravar o JFR.
+Cada cenário gera `agent.jfr`, dumps, `requests.csv`, `report.txt`, `report.json`,
+`report-requests.txt`, `gate.txt`/`gate.exit` e `schema.txt` (`SCHEMA_VALID` em todos).
+
+Respostas esperadas ficam em `expected/scenarios.json`, separadas dos artefatos
+(`artifacts/`, ignorado no git) para a avaliação cega da Fase 5.
+
+## Como rodar
+
+```powershell
+pwsh -File reports/validation/phase-m3/scripts/run-scenario.ps1 -Name a-ratelimit -Kind ratelimit -N 56 -BlockMs 4000 -Requests 1 -Sequential -Port 18082 -Propagate mdc
+```
+
+Parâmetros: `-Kind sleep|ratelimit|http|socket|lock|cpu|none`, `-N`, `-BlockMs`,
+`-Requests`, `-Concurrency`, `-Sequential`, `-DumpAtSeconds`, `-IdleWaitSeconds`,
+`-ExtraAgentArgs`, `-NoAgent`, `-Propagate off|mdc|otel|all`.
+O app ganhou `taskLogs` (default `false`): logar dentro da task criava contenção no
+logback que aparecia como bloqueio no cenário CPU-only (achado da Fase 0).
+
+## Fase 0 — baseline (agente 0.3.0-SNAPSHOT corrigido, harness final)
+
+| cenário | esperado | L1 (contexto) | L2 (sem contexto) | internos (ms) | não atribuídos (ms) | starvation | gate |
+|---|---|---|---|---|---|---|---|
+| a-ratelimit (n=56, 4s) | RateLimitHandler sleep no commonPool | 50 (201950 ms; 1 endpoint `GET /orders/repair`, 1 request) | 0 | 381 (41876) | 115 (252575) | BLOCKED_ALL 32824 ms peakQueued=10 | FAIL 50 |
+| b-socket (n=56, 4s) | socket read bloqueante no commonPool | 56 (197913 ms; 49 em `doBlocking:158` + 7 em `:154`) | 0 | 426 (44524) | 293 (546970) | SATURATED 8756 ms peakQueued=0 | FAIL 56 |
+| c-lock (n=14, 30s) | JavaMonitorEnter em LockScenario.enter | 7 (211712 ms) | 0 | 363 (39739) | 105 (265288) | BLOCKED_ALL 30814 ms peakQueued=5 | FAIL 7 |
+| d-cpu (n=56, 4s) | controle negativo CPU-only | 0 | 0 | 343 (40087) | 97 (217189) | SATURATED 8725 ms peakQueued=0 | PASS |
+| e-idle (30s) | controle negativo ocioso | 0 | 0 | 325 (35568) | 100 (162805) | — | PASS |
+
+Todos os JSONs validam contra `report-schema-v1.json`. Nenhum número foi inventado:
+os valores saem de `report.json`/`report.txt` dos artefatos.
+
+### Achados da Fase 0
+
+1. **Spring Boot fat jar invisível no premain**: o agente resolvia SLF4J/OTel só pelo
+   system classloader (`ClassLoader.getSystemClassLoader()`). No fat jar as classes do
+   app ficam em `BOOT-INF/lib` no `LaunchedClassLoader`, então o agente logava
+   `propagate degradado para off (provedor ausente)` e nenhum worker recebia MDC
+   (`LOAD_MDC ok=7 empty=49`). Corrigido na Fase 1 (abaixo).
+2. **Log dentro da task poluía o controle CPU-only**: o `log.info` do harness dentro do
+   `parallelStream` gerava contenção no appender do logback (`ThreadPark` em
+   `OutputStreamAppender.writeBytes`, 2 eventos) e derrubava `d-cpu` no gate. O harness
+   passou a ter `taskLogs=false` por padrão; `d-cpu` volta a 0 eventos e gate PASS.
+3. **Bucket "internos do agente" é dominado pelo sleep do próprio sampler**: no ocioso
+   são 325 eventos `jdk.ThreadSleep` da thread `commonpool-doctor-sampler`
+   (`StarvationSampler.sleepQuietly` ← `loop`) a cada 100 ms — não é contenção ao emitir
+   `CpDTaskExec` como o texto do relatório sugere. Contabilizado fora do gate, mas a
+   descrição do RESUMO/observação precisa ser corrigida (Fase 4/6).
+4. **Help-join no chamador vira não atribuído**: quando o `parallelStream` executa parte
+   das tasks na própria thread do request (help-join), esses bloqueios ficam fora de
+   qualquer `CpDTaskExec` e caem em `unattributed.outside-task` (ex.: 6 eventos de
+   `RateLimitHandler.waitUntilReset` na thread Tomcat em a-ratelimit). Limitação real
+   de atribuição, a documentar.
+5. **SATURATED com `peakQueued=0`**: `b-socket` e `d-cpu` reportam episódio
+   `SATURATED` (~8,7 s, `peakQueued=0`), inclusive no CPU-only sem bloqueio. A regra
+   atual do sampler gera episódio sem sentido para CPU-bound; alvo de recalibração
+   da Fase 6 (e candidato a falso positivo do critério).
+6. **Classificação de bloqueio do socket**: com o cenário final, 49 eventos aparecem em
+   `doBlocking:158` (leitura do socket) e 7 em `:154` (conexão/escrita); ambos são L1
+   legítimos no mesmo endpoint.
+
+## Fase 1 — Spring/MDC no fat jar
+
+Correção no agente: resolução **lazy** de SLF4J/OTel pelo classloader da aplicação
+(`AppClassResolver`: loader cacheado → system → TCCL; a primeira captura acontece na
+thread do request, cujo TCCL é o `LaunchedClassLoader`, e o loader fica cacheado para o
+apply no worker). `BoundaryCapture` e `AppContextAttacher` não resolvem mais nada no
+premain/constructor.
+
+Verificação (mesmos comandos do harness):
+
+| teste | resultado |
+|---|---|
+| a-ratelimit reexecutado | `LOAD_MDC ok=56 empty=0 mismatch=0 afterJoinMismatch=0`; sem mensagem de degradação no `app.err`; L1=50 com endpoint `GET /orders/repair` e 1 request; gate FAIL 50 `[50 sem contexto]` |
+| f-mdc-seq (4 requests sequenciais, requestIds distintos) | `ok=56 empty=0 mismatch=0 afterJoinMismatch=0`; 50 L1 (50831 ms); `requestsAffected=4`; gate FAIL 50 |
+| g-mdc-overlap (4 requests, concorrência 2) | `ok=56 empty=0 mismatch=0 afterJoinMismatch=0`; 44 L1 (44910 ms); `requestsAffected=4`; gate FAIL 44 |
+| e-idle | 0 bloqueios, gate PASS; sem vazamento de MDC nas threads ociosas |
+| d-cpu | 0 bloqueios, gate PASS |
+
+Overhead (CPU-only, n=56, 4 s, 1 request, `d-cpu` vs `h-overhead-noagent`):
+
+| métrica | sem agente | com agente | delta |
+|---|---|---|---|
+| wallMs | 32318 | 32432 | +0,35% |
+| p95 latência request | 32290 | 32408 | +0,37% |
+| startup Spring Boot | 3,997 s | 4,187 s | +0,19 s |
+
+(`LOAD_MDC` sem agente foi `ok=8 empty=48`, esperado: sem propagação.)
+
+## Limitações observadas (para as próximas fases)
+
+- Eventos de help-join na thread chamadora ficam em `unattributed.outside-task`.
+- Bucket interno contém o sleep periódico do sampler; texto atual do relatório é enganoso.
+- Episódios `SATURATED` com `peakQueued=0` em cenários sem starvation real (CPU e socket).
+- OTel ainda não validado (Fase 2); `propagate=otel` não foi exercitado aqui.

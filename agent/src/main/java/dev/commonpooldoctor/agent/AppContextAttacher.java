@@ -22,7 +22,8 @@ import java.util.function.Function;
  * via MethodHandle, com {@code Scope.close()} no fim; só quando o snapshot tem
  * {@code otelContext}. Tarefa {@code EMPTY}: com {@code clearOnEmpty=true}
  * remove as 4 chaves do worker (e restaura no fim). Tudo via reflexão no app
- * loader, resolvido na criação; ausência degrada para off com 1 aviso no
+ * loader, resolvido de forma lazy no primeiro apply (o loader é o cacheado na
+ * captura pelo TCCL do request); ausência degrada para off com 1 aviso no
  * {@code CpDAgentInfo} (via stderr uma vez).</p>
  */
 final class AppContextAttacher implements Function<Object, AutoCloseable> {
@@ -31,76 +32,94 @@ final class AppContextAttacher implements Function<Object, AutoCloseable> {
     private static final String CONTEXT_CLASS = "io.opentelemetry.context.Context";
     private static final String SCOPED_VALUE_RESOURCE = "io/opentelemetry/context/Context.class";
 
-    private final boolean mdcEnabled;
-    private final boolean otelEnabled;
+    private final boolean wantMdc;
+    private final boolean wantOtel;
     private final boolean clearOnEmpty;
     private final String[] requestIdKeys;
     private final String[] traceIdKeys;
     private final String[] spanIdKeys;
     private final String[] endpointKeys;
-    private final MethodHandle mdcGet;
-    private final MethodHandle mdcPut;
-    private final MethodHandle mdcRemove;
-    private final MethodHandle contextCurrent;
-    private final MethodHandle contextMakeCurrent;
-    private final MethodHandle scopeClose;
+    private volatile boolean resolved;
+    private MethodHandle mdcGet;
+    private MethodHandle mdcPut;
+    private MethodHandle mdcRemove;
+    private MethodHandle contextCurrent;
+    private MethodHandle contextMakeCurrent;
+    private MethodHandle scopeClose;
+    private boolean mdcEnabled;
+    private boolean otelEnabled;
     private volatile boolean warnedMdc;
     private volatile boolean warnedOtel;
 
     AppContextAttacher(Config cfg) {
         String mode = cfg.propagate();
-        boolean wantMdc = "mdc".equals(mode) || "all".equals(mode);
-        boolean wantOtel = "otel".equals(mode) || "all".equals(mode);
+        this.wantMdc = "mdc".equals(mode) || "all".equals(mode);
+        this.wantOtel = "otel".equals(mode) || "all".equals(mode);
         this.clearOnEmpty = cfg.propagateClearOnEmpty();
         this.requestIdKeys = cfg.mdcKeys("requestId");
         this.traceIdKeys = cfg.mdcKeys("traceId");
         this.spanIdKeys = cfg.mdcKeys("spanId");
         this.endpointKeys = cfg.mdcKeys("endpoint");
-
-        MethodHandle get = null, put = null, remove = null;
-        if (wantMdc) {
-            try {
-                ClassLoader app = ClassLoader.getSystemClassLoader();
-                if (app.getResource(MDC_RESOURCE) != null) {
-                    Class<?> mdc = Class.forName(MDC_CLASS, false, app);
-                    MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-                    get = lookup.findStatic(mdc, "get", MethodType.methodType(String.class, String.class));
-                    put = lookup.findStatic(mdc, "put", MethodType.methodType(void.class, String.class, String.class));
-                    remove = lookup.findStatic(mdc, "remove", MethodType.methodType(void.class, String.class));
-                }
-            } catch (Throwable ignored) {
-                get = null; put = null; remove = null;
-            }
-        }
-        this.mdcGet = get; this.mdcPut = put; this.mdcRemove = remove;
-        this.mdcEnabled = wantMdc && get != null;
-
-        MethodHandle cc = null, cm = null, sc = null;
-        if (wantOtel) {
-            try {
-                ClassLoader app = ClassLoader.getSystemClassLoader();
-                if (app.getResource(SCOPED_VALUE_RESOURCE) != null) {
-                    Class<?> ctx = Class.forName(CONTEXT_CLASS, false, app);
-                    Class<?> scope = Class.forName("io.opentelemetry.context.Scope", false, app);
-                    MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-                    cc = lookup.findStatic(ctx, "current", MethodType.methodType(ctx));
-                    cm = lookup.findVirtual(ctx, "makeCurrent", MethodType.methodType(scope));
-                    sc = lookup.findVirtual(scope, "close", MethodType.methodType(void.class));
-                }
-            } catch (Throwable ignored) {
-                cc = null; cm = null; sc = null;
-            }
-        }
-        this.contextCurrent = cc; this.contextMakeCurrent = cm; this.scopeClose = sc;
-        this.otelEnabled = wantOtel && cc != null && cm != null && sc != null;
+        // Resolução lazy: no premain o app (fat jar) ainda não existe. A captura
+        // na thread do request cacheia o loader em AppClassResolver; o primeiro
+        // apply (worker) resolve MDC/OTel por esse loader.
     }
 
-    boolean mdcAvailable() { return mdcEnabled; }
-    boolean otelAvailable() { return otelEnabled; }
+    private void ensureResolved() {
+        if (resolved) {
+            return;
+        }
+        synchronized (this) {
+            if (resolved) {
+                return;
+            }
+            MethodHandle get = null, put = null, remove = null;
+            if (wantMdc) {
+                try {
+                    ClassLoader app = AppClassResolver.find(MDC_RESOURCE);
+                    if (app != null) {
+                        Class<?> mdc = Class.forName(MDC_CLASS, false, app);
+                        MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+                        get = lookup.findStatic(mdc, "get", MethodType.methodType(String.class, String.class));
+                        put = lookup.findStatic(mdc, "put", MethodType.methodType(void.class, String.class, String.class));
+                        remove = lookup.findStatic(mdc, "remove", MethodType.methodType(void.class, String.class));
+                    }
+                } catch (Throwable ignored) {
+                    get = null; put = null; remove = null;
+                }
+            }
+            this.mdcGet = get; this.mdcPut = put; this.mdcRemove = remove;
+            this.mdcEnabled = wantMdc && get != null;
+
+            MethodHandle cc = null, cm = null, sc = null;
+            if (wantOtel) {
+                try {
+                    ClassLoader app = AppClassResolver.find(SCOPED_VALUE_RESOURCE);
+                    if (app != null) {
+                        Class<?> ctx = Class.forName(CONTEXT_CLASS, false, app);
+                        Class<?> scope = Class.forName("io.opentelemetry.context.Scope", false, app);
+                        MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+                        cc = lookup.findStatic(ctx, "current", MethodType.methodType(ctx));
+                        cm = lookup.findVirtual(ctx, "makeCurrent", MethodType.methodType(scope));
+                        sc = lookup.findVirtual(scope, "close", MethodType.methodType(void.class));
+                    }
+                } catch (Throwable ignored) {
+                    cc = null; cm = null; sc = null;
+                }
+            }
+            this.contextCurrent = cc; this.contextMakeCurrent = cm; this.scopeClose = sc;
+            this.otelEnabled = wantOtel && cc != null && cm != null && sc != null;
+            this.resolved = true;
+        }
+    }
+
+    boolean mdcAvailable() { ensureResolved(); return mdcEnabled; }
+    boolean otelAvailable() { ensureResolved(); return otelEnabled; }
 
     @Override
     public AutoCloseable apply(Object ctxObject) {
         try {
+            ensureResolved();
             if (!mdcEnabled && !otelEnabled) {
                 warnOnce("propagate degradado para off (provedor ausente)");
                 return null;
