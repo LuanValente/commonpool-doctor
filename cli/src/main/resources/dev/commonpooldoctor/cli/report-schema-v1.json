@@ -236,6 +236,24 @@
               }
             }
           },
+          "callerFrame": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "type": ["string", "null"]
+              },
+              "method": {
+                "type": ["string", "null"]
+              },
+              "file": {
+                "type": ["string", "null"]
+              },
+              "line": {
+                "type": ["integer", "null"]
+              }
+            }
+          },
           "stacks": {
             "type": "array",
             "items": {
@@ -277,6 +295,24 @@
                   "type": "integer"
                 },
                 "topFrame": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": ["string", "null"]
+                    },
+                    "method": {
+                      "type": ["string", "null"]
+                    },
+                    "file": {
+                      "type": ["string", "null"]
+                    },
+                    "line": {
+                      "type": ["integer", "null"]
+                    }
+                  }
+                },
+                "callerFrame": {
                   "type": ["object", "null"],
                   "additionalProperties": false,
                   "properties": {

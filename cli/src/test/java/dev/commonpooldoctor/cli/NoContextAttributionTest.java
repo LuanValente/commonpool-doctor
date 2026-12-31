@@ -112,6 +112,47 @@ final class NoContextAttributionTest {
         Bridge.exit();
     }
 
+    private static Path recordTwoCallSitesDump(Path dir) throws Exception {
+        Path out = dir.resolve("two-sites-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
+            r.start();
+            runTask("ForkJoinPool.commonPool-worker-2", NoContextAttributionTest::callerOne);
+            runTask("ForkJoinPool.commonPool-worker-3", NoContextAttributionTest::callerTwo);
+            r.stop();
+        }
+        return out;
+    }
+
+    private static void runTask(String name, Runnable body) throws Exception {
+        Thread worker = new Thread(() -> {
+            long startMs = System.currentTimeMillis();
+            long startNs = System.nanoTime();
+            body.run();
+            long durNs = System.nanoTime() - startNs;
+            CpDTaskExecEvent ev = new CpDTaskExecEvent();
+            ev.taskClass = "demo.NoCtx$$Lambda";
+            ev.poolKind = 0;
+            ev.startEpochMillis = startMs;
+            ev.durationNanos = durNs;
+            ev.sample = false;
+            ev.commit();
+        }, name);
+        worker.start();
+        worker.join();
+    }
+
+    private static void callerOne() {
+        fakeRemoteCall();
+    }
+
+    private static void callerTwo() {
+        fakeRemoteCall();
+    }
+
     private static void fakeRemoteCall() {
         try {
             Thread.sleep(80L);
@@ -166,9 +207,15 @@ final class NoContextAttributionTest {
         assertEquals(0, code);
         String text = out.toString();
         assertTrue(text.contains("<sem-contexto>"));
-        assertTrue(text.contains("top stack: Thread.sleep em"));
-        assertTrue(text.contains("fakeRemoteCall ("));
+        assertTrue(text.contains("  Thread.sleep em "), text);
+        assertTrue(text.contains("fakeRemoteCall ("), text);
+        assertTrue(text.contains(", chamado por "), text);
         assertTrue(text.contains("tarefa: " + WORKER + ", "));
+        assertEquals(1, agg.stacks.size());
+        Report.StackAgg only = agg.stacks.values().iterator().next();
+        assertTrue(only.signature.contains("fakeRemoteCall ("), only.signature);
+        assertNotNull(only.callerFrame);
+        assertTrue(only.callerFrame.method.contains("recordDump"), only.callerFrame.method);
         assertTrue(text.contains("Eventos com contexto .................. 0"));
         assertTrue(text.contains("Eventos sem contexto (tarefa+stack) ... 1"));
 
@@ -197,6 +244,7 @@ final class NoContextAttributionTest {
         assertTrue(json.contains("\"taskThread\": \"" + WORKER + "\""));
         assertTrue(json.contains("\"taskStartEpochMs\": "));
         assertTrue(json.contains("\"topFrame\": {\"class\": "));
+        assertTrue(json.contains("\"callerFrame\": {\"class\": "));
         assertTrue(json.contains("\"method\": \"fakeRemoteCall\""));
         assertTrue(json.contains("\"noContextEvents\": 1"));
         assertTrue(json.contains("\"confidence\": \"none\""));
@@ -271,6 +319,43 @@ final class NoContextAttributionTest {
         assertTrue(json.contains("\"agentInternalEvents\": 1"), json);
         assertTrue(json.contains("\"agentInternalBlockedMs\": "));
         assertFalse(json.contains("<sem-contexto>"));
+    }
+
+    @Test
+    void levelTwoGroupsByBlockingSignatureAndShowsCaller(@TempDir Path dir) throws Exception {
+        Path jfr = recordTwoCallSitesDump(dir);
+        Report.Analysis a = analyze(jfr);
+
+        assertEquals(0L, a.attributedEvents);
+        assertEquals(2L, a.taskEvents);
+        assertEquals(0L, a.agentInternalEvents);
+        Report.EndpointAgg agg = a.endpoints.get(Report.NO_CONTEXT_ENDPOINT);
+        assertNotNull(agg);
+        assertEquals(2L, agg.events);
+        // Duas tarefas/threads diferentes, mesmo topFrame -> um unico grupo de assinatura.
+        assertEquals(1, agg.stacks.size());
+        Report.StackAgg stack = agg.stacks.values().iterator().next();
+        assertEquals(2L, stack.count);
+        assertTrue(stack.signature.startsWith("dev.commonpooldoctor.cli.NoContextAttributionTest.fakeRemoteCall ("), stack.signature);
+        assertNotNull(stack.topFrame);
+        assertEquals("fakeRemoteCall", stack.topFrame.method);
+        assertNotNull(stack.callerFrame);
+        assertEquals("callerOne", stack.callerFrame.method);
+        assertEquals(Report.CONFIDENCE_TASK, stack.confidence);
+
+        StringBuilder out = new StringBuilder();
+        int code = Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25"}, out, new StringBuilder());
+        assertEquals(0, code);
+        String text = out.toString();
+        assertTrue(text.contains("  Thread.sleep em dev.commonpooldoctor.cli.NoContextAttributionTest.fakeRemoteCall ("), text);
+        assertTrue(text.contains("    2 eventos, "), text);
+        assertTrue(text.contains(", chamado por dev.commonpooldoctor.cli.NoContextAttributionTest.callerOne ("), text);
+
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(1, gateCode);
+        assertTrue(gateOut.toString().contains("FAIL  blockedEvents: 2 (limite 0) [2 sem contexto]"), gateOut.toString());
     }
 
     @Test

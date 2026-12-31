@@ -174,6 +174,8 @@ final class Report {
         List<String> frames = List.of();
         String signature = "<sem stack>";
         TopFrame topFrame;
+        /** 2o frame da aplicacao no mesmo stack ("chamado por"). */
+        TopFrame callerFrame;
         /** true quando todo frame nao-JDK da pilha e do proprio agente (bucket AGENT-INTERNAL). */
         boolean agentInternal;
         /** Worker ocioso (awaitWork nos 4 primeiros frames), lido da pilha bruta. */
@@ -227,6 +229,7 @@ final class Report {
         long taskEndEpochMs;
         String topKind;
         TopFrame topFrame;
+        TopFrame callerFrame;
         Map<String, TaskGroup> taskGroups = new HashMap<>();
 
         /** Tarefa dominante do grupo <sem-contexto> (maior thread-time bloqueado). */
@@ -244,6 +247,17 @@ final class Report {
                 topKind = best.kindLabel;
                 topFrame = best.topFrame;
             }
+            StackAgg dominantStack = null;
+            for (StackAgg s : stacks.values()) {
+                if (dominantStack == null || s.blockedNanos > dominantStack.blockedNanos) {
+                    dominantStack = s;
+                }
+            }
+            if (dominantStack != null) {
+                topKind = dominantStack.kindLabel;
+                topFrame = dominantStack.topFrame;
+                callerFrame = dominantStack.callerFrame;
+            }
         }
     }
 
@@ -256,7 +270,7 @@ final class Report {
         TopFrame topFrame;
     }
 
-    private static final class StackAgg {
+    static final class StackAgg {
         String signature;
         List<String> frames;
         long count;
@@ -264,7 +278,9 @@ final class Report {
         String confidence = CONFIDENCE_CONTEXT;
         String taskThread;
         long taskStartEpochMs;
+        String kindLabel;
         TopFrame topFrame;
+        TopFrame callerFrame;
     }
 
     static final class RequestAgg {
@@ -467,17 +483,25 @@ final class Report {
                     group.topFrame = blockTopFrame;
                 }
             }
-            StackAgg stack = agg.stacks.computeIfAbsent(block.signature, k -> {
+            // Nivel 2 agrupa por assinatura de bloqueio (topFrame), nao pela pilha inteira.
+            final String stackKey = hasContext ? block.signature : signatureOf(blockTopFrame);
+            final TopFrame blockCallerFrame = block.callerFrame;
+            StackAgg stack = agg.stacks.computeIfAbsent(stackKey, k -> {
                 StackAgg s = new StackAgg();
-                s.signature = block.signature;
+                s.signature = stackKey;
                 s.frames = block.frames;
                 s.confidence = hasContext ? CONFIDENCE_CONTEXT : CONFIDENCE_TASK;
+                if (!hasContext) {
+                    s.taskThread = blockTask.threadName;
+                    s.taskStartEpochMs = blockTask.startMs;
+                    s.kindLabel = blockKindLabel;
+                    s.topFrame = blockTopFrame;
+                    s.callerFrame = blockCallerFrame;
+                }
                 return s;
             });
-            if (!hasContext && stack.topFrame == null) {
-                stack.taskThread = blockTask.threadName;
-                stack.taskStartEpochMs = blockTask.startMs;
-                stack.topFrame = blockTopFrame;
+            if (!hasContext && stack.callerFrame == null && blockCallerFrame != null) {
+                stack.callerFrame = blockCallerFrame;
             }
             stack.count++;
             stack.blockedNanos += block.durationNanos;
@@ -641,6 +665,7 @@ final class Report {
         boolean[] sawToolFrame = new boolean[1];
         List<TopFrame> appFrames = readAppFrames(event, sawToolFrame);
         b.topFrame = appFrames.isEmpty() ? null : appFrames.get(0);
+        b.callerFrame = appFrames.size() > 1 ? appFrames.get(1) : null;
         // AGENT-INTERNAL: ha frames do agente e nenhum frame de aplicacao na pilha.
         b.agentInternal = appFrames.isEmpty() && sawToolFrame[0];
         b.idleWait = readIdleWait(event);
@@ -752,6 +777,18 @@ final class Report {
             case "JavaMonitorWait" -> "JavaMonitorWait";
             default -> name;
         };
+    }
+
+    /** Assinatura de bloqueio do nivel 2: classe.metodo (+ arquivo:linha quando disponivel). */
+    private static String signatureOf(TopFrame f) {
+        if (f == null) {
+            return "<sem stack>";
+        }
+        String frame = f.className + "." + f.method;
+        if (f.file != null) {
+            frame += " (" + f.file + ":" + f.line + ")";
+        }
+        return frame;
     }
 
     private static String topFrameText(TopFrame f) {
@@ -968,26 +1005,36 @@ final class Report {
         // 4. Top stacks por endpoint
         sb.append("\nTOP STACKS POR ENDPOINT\n");
         for (EndpointAgg a : sortedEndpoints) {
+            List<StackAgg> stacks = new ArrayList<>(a.stacks.values());
+            stacks.sort(Comparator.comparingLong((StackAgg s) -> s.blockedNanos).reversed()
+                    .thenComparingLong(s -> s.count).reversed()
+                    .thenComparing(s -> s.signature));
             if (CONFIDENCE_TASK.equals(a.confidence)) {
-                // Nivel 2: grupo proprio, separado dos endpoints com contexto.
+                // Nivel 2: grupo proprio, agrupado por assinatura de bloqueio (blockedMs desc).
                 sb.append(a.endpoint).append("  ").append(a.events).append(" eventos, ")
                         .append(a.blockedNanos / 1_000_000L).append(" ms\n");
-                if (a.topFrame != null) {
-                    sb.append("  top stack: ").append(nz(a.topKind)).append(" em ")
-                            .append(topFrameText(a.topFrame)).append("\n");
-                }
                 if (a.taskThread != null) {
                     sb.append("  tarefa: ").append(a.taskThread).append(", ")
                             .append(timeOfDay(a.taskStartEpochMs)).append("-")
                             .append(timeOfDay(a.taskEndEpochMs)).append("\n");
                 }
-            } else {
-                sb.append(a.endpoint).append("\n");
+                int shownTask = 0;
+                for (StackAgg s : stacks) {
+                    if (shownTask++ >= Math.max(0, opts.top)) {
+                        break;
+                    }
+                    String sig = s.topFrame != null ? topFrameText(s.topFrame) : s.signature;
+                    sb.append("  ").append(nz(s.kindLabel)).append(" em ").append(sig).append("\n");
+                    sb.append("    ").append(s.count).append(" eventos, ")
+                            .append(s.blockedNanos / 1_000_000L).append(" ms");
+                    if (s.callerFrame != null) {
+                        sb.append(", chamado por ").append(topFrameText(s.callerFrame));
+                    }
+                    sb.append("\n");
+                }
+                continue;
             }
-            List<StackAgg> stacks = new ArrayList<>(a.stacks.values());
-            stacks.sort(Comparator.comparingLong((StackAgg s) -> s.blockedNanos).reversed()
-                    .thenComparingLong(s -> s.count).reversed()
-                    .thenComparing(s -> s.signature));
+            sb.append(a.endpoint).append("\n");
             int shown = 0;
             for (StackAgg s : stacks) {
                 if (shown++ >= Math.max(0, opts.top)) {
@@ -1084,7 +1131,7 @@ final class Report {
             sb.append("\nEXPLAIN\n");
             sb.append("regra: bloqueio atribuido a tarefa da mesma thread em que o INICIO do bloqueio cai dentro do intervalo da tarefa (tol. 10 ms em parede; fim do bloco nao exigido); vence a mais interna; worker ocioso em awaitWork/runWorker nao e atribuido; vence a mais interna (maior inicio, menor duracao); poolScope=").append(poolScope)
                     .append("; threshold efetivo=").append(minMs).append(" ms (block.threshold=").append(thresholdMs).append(")\n");
-            sb.append("camadas: nivel 1 contexto (snapshot com request/endpoint) -> endpoint e request, confianca alta; nivel 2 tarefa+stack (snapshot vazio, tarefa casada por thread+intervalo) -> endpoint <sem-contexto> com thread e intervalo da tarefa e top frame da pilha, confianca media, nunca inventa endpoint; nivel 3 temporal (sem tarefa) -> nao atribuido outside-task, confianca nenhuma, sem promocao por proximidade entre threads\n");
+            sb.append("camadas: nivel 1 contexto (snapshot com request/endpoint) -> endpoint e request, confianca alta; nivel 2 tarefa+stack (snapshot vazio, tarefa casada por thread+intervalo) -> endpoint <sem-contexto> com thread e intervalo da tarefa, agrupado por assinatura de bloqueio (topFrame fora de java/jdk/agente) e com o 2o frame da aplicacao como chamado por, confianca media, nunca inventa endpoint/request; nivel 3 temporal (sem tarefa) -> nao atribuido outside-task, confianca nenhuma, sem promocao por proximidade entre threads\n");
             sb.append("gate blockedEvents = nivel 1 + nivel 2 (bloqueio sem contexto continua sendo bloqueio no pool); requestsAffected, blockedMsPerRequestP95 e maxBlockedMsPerRequest = nivel 1 apenas (sem contexto nao ha request)\n");
             for (Map.Entry<String, Long> e : discarded.entrySet()) {
                 sb.append("descartado ").append(e.getKey()).append(": ").append(e.getValue()).append("\n");
@@ -1093,7 +1140,7 @@ final class Report {
             sb.append("atribuidos nivel 2 (tarefa+stack): ").append(taskEvents).append("\n");
             sb.append("atribuidos: ").append(attributedEvents + taskEvents).append("\n");
             sb.append("bucket AGENT-INTERNAL (frames so do agente, fora do gate): ").append(agentInternalEvents).append(" eventos / ")
-                    .append(agentInternalNanos / 1_000_000L).append(" ms\n");
+                    .append(agentInternalNanos / 1_000_000L).append(" ms; bloqueios nivel 2 sao agrupados por assinatura do topFrame e mostram o 2o frame da aplicacao como chamado por\n");
         }
         return sb.toString();
     }
@@ -1234,7 +1281,8 @@ final class Report {
             if (CONFIDENCE_TASK.equals(e.confidence)) {
                 sb.append(", \"taskThread\": ").append(jsonString(e.taskThread))
                         .append(", \"taskStartEpochMs\": ").append(e.taskStartEpochMs)
-                        .append(", \"topFrame\": ").append(jsonTopFrame(e.topFrame));
+                        .append(", \"topFrame\": ").append(jsonTopFrame(e.topFrame))
+                        .append(", \"callerFrame\": ").append(jsonTopFrame(e.callerFrame));
             }
             sb.append(", \"stacks\": [");
             List<StackAgg> stacks = new ArrayList<>(e.stacks.values());
@@ -1251,7 +1299,8 @@ final class Report {
                 if (CONFIDENCE_TASK.equals(s.confidence)) {
                     sb.append(", \"taskThread\": ").append(jsonString(s.taskThread))
                             .append(", \"taskStartEpochMs\": ").append(s.taskStartEpochMs)
-                            .append(", \"topFrame\": ").append(jsonTopFrame(s.topFrame));
+                            .append(", \"topFrame\": ").append(jsonTopFrame(s.topFrame))
+                            .append(", \"callerFrame\": ").append(jsonTopFrame(s.callerFrame));
                 }
                 sb.append(", \"frames\": [");
                 for (int k = 0; k < frames; k++) {
