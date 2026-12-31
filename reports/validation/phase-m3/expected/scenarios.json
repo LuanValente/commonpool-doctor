@@ -1,0 +1,66 @@
+{
+  "note": "Respostas esperadas (causa raiz conhecida por quem criou o cenario). Separadas dos artefatos entregues na avaliacao cega da Fase 5.",
+  "scenarios": {
+    "a-ratelimit": {
+      "kind": "ratelimit",
+      "expected_root_cause": "Tarefas do parallelStream executam RateLimitHandler.waitUntilReset (Thread.sleep) segurando workers do ForkJoinPool.commonPool; a stream inteira trava e outros usuarios do commonPool no mesmo JVM (ex.: /health) ficam sem workers.",
+      "blocking_method": "RateLimitHandler.waitUntilReset",
+      "caller": "RepairController.doBlocking",
+      "in_common_pool": true,
+      "workers_blocked": "todo o parallelism",
+      "endpoint": "GET /orders/repair",
+      "recommended_fix": "executor dedicado/bounded para I/O bloqueante; rate-limit fail-fast em vez de sleep segurando worker; nao usar parallelStream para I/O"
+    },
+    "b-socket": {
+      "kind": "socket",
+      "expected_root_cause": "Tarefas do parallelStream fazem leitura de socket bloqueante (SocketInputStream.read) esperando o servidor lento; workers do commonPool ficam presos.",
+      "blocking_method": "SocketInputStream.read / RepairController.doBlocking (kind=socket)",
+      "caller": "RepairController.doBlocking",
+      "in_common_pool": true,
+      "workers_blocked": "todo o parallelism",
+      "endpoint": "GET /orders/repair",
+      "recommended_fix": "executor dedicado/assincrono com timeout para I/O; nao bloquear worker do commonPool"
+    },
+    "c-lock": {
+      "kind": "lock",
+      "expected_root_cause": "Contencao de monitor: harness-lock-holder segura LOCK em LockScenario.enter; workers do commonPool esperam em JavaMonitorEnter.",
+      "blocking_method": "LockScenario.enter (monitor enter)",
+      "caller": "RepairController.doBlocking",
+      "in_common_pool": true,
+      "workers_blocked": "todo o parallelism enquanto o holder segura o lock",
+      "endpoint": "GET /orders/repair",
+      "recommended_fix": "reduzir secao critica/sair do commonPool; lock justo ou trabalho fora do pool"
+    },
+    "d-cpu": {
+      "kind": "cpu",
+      "expected_root_cause": "Nenhum bloqueio: trabalho CPU-bound legitimo em parallelStream; controle negativo deve gerar 0 eventos de bloqueio e gate PASS.",
+      "blocking_method": "nenhum",
+      "caller": "-",
+      "in_common_pool": true,
+      "workers_blocked": "nenhum",
+      "endpoint": "-",
+      "recommended_fix": "nenhum"
+    },
+    "e-idle": {
+      "kind": "idle",
+      "expected_root_cause": "Pool ocioso sem requisicoes: controle negativo; 0 eventos e gate PASS.",
+      "blocking_method": "nenhum",
+      "caller": "-",
+      "in_common_pool": true,
+      "workers_blocked": "nenhum",
+      "endpoint": "-",
+      "recommended_fix": "nenhum"
+    },
+    "j-jenkins": {
+      "kind": "jenkins",
+      "note": "Replay falso do caso jenkins-infra/plugin-health-scoring#939 (recorte: ProbeEngine.parallel() + GitHubRateLimitHandler.WAIT; o braco JGit/CompletableFuture nao foi reproduzido).",
+      "expected_root_cause": "ProbeEngine.run submete o sweep de plugins ao ForkJoinPool.commonPool via parallel(); cada tarefa bloqueia em GitHubRateLimitHandler.WAIT.onError (Thread.sleep ate o reset da quota), segurando os workers do commonPool.",
+      "blocking_method": "GitHubRateLimitHandler$Wait.onError (Thread.sleep)",
+      "caller": "ProbeEngine.runOn",
+      "in_common_pool": true,
+      "workers_blocked": "todo o parallelism",
+      "endpoint": "GET /probes/run",
+      "recommended_fix": "executor dedicado/bounded para o sweep de probes; rate-limit fail-fast em vez de WAIT; nao usar parallelStream/commonPool para I/O bloqueante"
+    }
+  }
+}

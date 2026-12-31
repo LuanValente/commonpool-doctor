@@ -34,6 +34,16 @@ class ConfigTest {
     }
 
     @Test
+    void withModeKeepsOtherValues() {
+        Config c = cfg("propagate=otel,jfr.file=x.jfr");
+        Config map = c.withMode("map");
+        assertTrue(map.isForceMap());
+        assertEquals("otel", map.propagate());
+        assertEquals("x.jfr", map.jfrFile());
+        assertEquals("auto", c.mode());
+    }
+
+    @Test
     void agentArgsBeatSystemPropertiesBeatDefaults() {
         Properties sys = new Properties();
         sys.setProperty("commonpool.doctor.block.threshold", "25ms");
@@ -76,6 +86,13 @@ class ConfigTest {
         assertEquals(25L, cfg("block.threshold=25ms").taskMinDurationMs());
         assertEquals(0L, cfg("task.minDuration=0ms").taskMinDurationMs());
         assertEquals(3L, cfg("task.minDuration=3ms").taskMinDurationMs());
+    }
+
+    @Test
+    void taskMinDurationAboveBlockThresholdIsCapped() {
+        assertEquals(10L, cfg("task.minDuration=100ms").taskMinDurationMs());
+        assertEquals(25L, cfg("block.threshold=25ms,task.minDuration=100ms").taskMinDurationMs());
+        assertEquals(5L, cfg("block.threshold=25ms,task.minDuration=5ms").taskMinDurationMs());
     }
 
     @Test

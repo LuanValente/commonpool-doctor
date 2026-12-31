@@ -2,19 +2,32 @@ package dev.commonpooldoctor.cli;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class MainTest {
     @Test
     void versionPrintsAndExitsZero() throws Exception {
+        // versao esperada vem do project.version filtrado pelo Maven, nunca de uma string fixa
+        Properties props = new Properties();
+        try (InputStream in = MainTest.class.getResourceAsStream("/dev/commonpooldoctor/cli/cli-version.properties")) {
+            assertNotNull(in, "cli-version.properties filtrado ausente");
+            props.load(in);
+        }
+        String expected = props.getProperty("version");
+        assertNotNull(expected);
+        assertEquals(expected, Main.version());
         StringBuilder out = new StringBuilder();
         StringBuilder err = new StringBuilder();
         int code = Main.run(new String[] {"version"}, out, err);
         assertEquals(0, code);
+        assertEquals("commonpool-doctor " + expected + "\n", out.toString());
         assertTrue(out.toString().contains("commonpool-doctor"));
     }
 

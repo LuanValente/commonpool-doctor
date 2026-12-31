@@ -1,0 +1,11 @@
+{
+  "note": "Mapeamento cego da Fase 5: pacote -> cenario de expected/scenarios.json. NAO entregar junto com os pacotes.",
+  "packages": {
+    "case-01": "j-jenkins",
+    "case-02": "d-cpu",
+    "case-03": "b-socket",
+    "case-04": "e-idle",
+    "case-05": "a-ratelimit",
+    "case-06": "c-lock"
+  }
+}

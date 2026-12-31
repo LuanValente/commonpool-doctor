@@ -27,9 +27,11 @@ final class BoundaryCapture {
     }
 
     static Supplier<Object> create(Config cfg) {
-        MethodHandle get = resolveMdcGet();
+        // Resolução lazy: em Spring Boot fat jar o app carrega SLF4J/OTel no
+        // LaunchedClassLoader (TCCL do request), invisível no premain (system loader).
+        final LazyMdc lazyMdc = new LazyMdc();
         boolean wantOtel = "otel".equals(cfg.propagate()) || "all".equals(cfg.propagate());
-        OtelHandles otel = wantOtel ? OtelHandles.resolve(cfg) : null;
+        final LazyOtel lazyOtel = wantOtel ? new LazyOtel(cfg) : null;
         final String[] requestIdKeys = cfg.mdcKeys("requestId");
         final String[] traceIdKeys = cfg.mdcKeys("traceId");
         final String[] spanIdKeys = cfg.mdcKeys("spanId");
@@ -37,6 +39,8 @@ final class BoundaryCapture {
 
         return () -> {
             try {
+                MethodHandle get = lazyMdc.handle();
+                OtelHandles otel = lazyOtel != null ? lazyOtel.handle() : null;
                 String requestId = firstNonNull(get, requestIdKeys);
                 if (requestId == null) {
                     requestId = sys(SYS_PREFIX + "requestId");
@@ -75,6 +79,47 @@ final class BoundaryCapture {
         };
     }
 
+    /** Resolve o MDC na primeira captura (thread de request, TCCL do app) e cacheia. */
+    private static final class LazyMdc {
+        private volatile MethodHandle handle;
+
+        MethodHandle handle() {
+            MethodHandle h = handle;
+            if (h != null) {
+                return h;
+            }
+            synchronized (this) {
+                if (handle == null) {
+                    handle = resolveMdcGet();
+                }
+                return handle;
+            }
+        }
+    }
+
+    /** Resolve os handles OTel na primeira captura e cacheia. */
+    private static final class LazyOtel {
+        private final Config cfg;
+        private volatile OtelHandles handles;
+
+        LazyOtel(Config cfg) {
+            this.cfg = cfg;
+        }
+
+        OtelHandles handle() {
+            OtelHandles h = handles;
+            if (h != null) {
+                return h;
+            }
+            synchronized (this) {
+                if (handles == null) {
+                    handles = OtelHandles.resolve(cfg);
+                }
+                return handles;
+            }
+        }
+    }
+
     /** Handles OTel resolvidos uma vez (fora do hook); tudo via reflexão no app loader. */
     static final class OtelHandles {
         private final MethodHandle contextCurrent;
@@ -96,14 +141,17 @@ final class BoundaryCapture {
 
         static OtelHandles resolve(Config cfg) {
             try {
-                ClassLoader app = ClassLoader.getSystemClassLoader();
-                if (app.getResource("io/opentelemetry/context/Context.class") == null) {
+                ClassLoader app = AppClassResolver.find("io/opentelemetry/context/Context.class");
+                if (app == null) {
+                    if (cfg.verbose()) {
+                        System.err.println("[commonpool-doctor] OTel API nao encontrada no app classloader");
+                        System.err.flush();
+                    }
                     return null;
                 }
                 Class<?> ctx = Class.forName("io.opentelemetry.context.Context", false, app);
                 Class<?> span = Class.forName("io.opentelemetry.api.trace.Span", false, app);
                 Class<?> spanCtx = Class.forName("io.opentelemetry.api.trace.SpanContext", false, app);
-                Class<?> key = Class.forName("io.opentelemetry.api.common.AttributeKey", false, app);
                 MethodHandles.Lookup lk = MethodHandles.publicLookup();
                 MethodHandle cc = lk.findStatic(ctx, "current", MethodType.methodType(ctx));
                 MethodHandle sc = lk.findStatic(span, "current", MethodType.methodType(span));
@@ -111,15 +159,29 @@ final class BoundaryCapture {
                 MethodHandle gt = lk.findVirtual(spanCtx, "getTraceId", MethodType.methodType(String.class));
                 MethodHandle gs = lk.findVirtual(spanCtx, "getSpanId", MethodType.methodType(String.class));
                 MethodHandle iv = lk.findVirtual(spanCtx, "isValid", MethodType.methodType(boolean.class));
-                MethodHandle sa = lk.findVirtual(span, "getAttribute",
-                        MethodType.methodType(Object.class, key));
-                MethodHandle keyOf = lk.findStatic(key, "stringKey",
-                        MethodType.methodType(key, String.class));
-                OtelHandles h = new OtelHandles(cc, sc, sctx, gt, gs, iv, sa, cfg.otelEndpointAttributes());
-                h.keyOf = keyOf;
-                h.keyClass = key;
+                // getAttribute(AttributeKey) foi removido na API OTel 1.69+; endpoint por
+                // atributo do span e opcional e nao pode derrubar traceId/spanId/context.
+                MethodHandle sa = null;
+                MethodHandle keyOf = null;
+                try {
+                    Class<?> key = Class.forName("io.opentelemetry.api.common.AttributeKey", false, app);
+                    sa = lk.findVirtual(span, "getAttribute",
+                            MethodType.methodType(Object.class, key));
+                    keyOf = lk.findStatic(key, "stringKey",
+                            MethodType.methodType(key, String.class));
+                } catch (Throwable ignored) {
+                    sa = null;
+                    keyOf = null;
+                }
+                MethodHandle attr = (sa != null && keyOf != null) ? sa : null;
+                OtelHandles h = new OtelHandles(cc, sc, sctx, gt, gs, iv, attr, cfg.otelEndpointAttributes());
+                h.keyOf = (attr != null) ? keyOf : null;
                 return h;
             } catch (Throwable t) {
+                if (cfg.verbose()) {
+                    System.err.println("[commonpool-doctor] OTel handles indisponiveis: " + t);
+                    System.err.flush();
+                }
                 return null;
             }
         }
@@ -180,9 +242,9 @@ final class BoundaryCapture {
 
     private static MethodHandle resolveMdcGet() {
         try {
-            ClassLoader app = ClassLoader.getSystemClassLoader();
+            ClassLoader app = AppClassResolver.find(MDC_RESOURCE);
             // Evita ClassNotFoundException (e log em -Xlog:exceptions) quando não há SLF4J.
-            if (app.getResource(MDC_RESOURCE) == null) {
+            if (app == null) {
                 return null;
             }
             Class<?> mdc = Class.forName(MDC_CLASS, false, app);

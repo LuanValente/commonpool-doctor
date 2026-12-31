@@ -7,7 +7,7 @@
   <parent>
     <groupId>io.github.luanvalente</groupId>
     <artifactId>commonpool-doctor-parent</artifactId>
-    <version>0.2.1</version>
+    <version>0.3.0</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
@@ -25,6 +25,12 @@
   </dependencies>
 
   <build>
+    <testResources>
+      <testResource>
+        <directory>src/test/resources</directory>
+        <filtering>true</filtering>
+      </testResource>
+    </testResources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -34,6 +40,9 @@
             <manifest>
               <mainClass>dev.commonpooldoctor.cli.Main</mainClass>
             </manifest>
+            <manifestEntries>
+              <Implementation-Version>${project.version}</Implementation-Version>
+            </manifestEntries>
           </archive>
         </configuration>
       </plugin>

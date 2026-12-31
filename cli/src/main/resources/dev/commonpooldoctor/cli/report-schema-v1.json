@@ -108,6 +108,69 @@
         }
       }
     },
+    "recordingWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "endMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "taskWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "endMs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "discarded": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "belowThreshold": {
+          "type": "integer"
+        },
+        "poolOutOfScope": {
+          "type": "integer"
+        },
+        "outsideTask": {
+          "type": "integer"
+        },
+        "noSnapshot": {
+          "type": "integer"
+        },
+        "nonWorkerThread": {
+          "type": "integer"
+        },
+        "idleWorker": {
+          "type": "integer"
+        },
+        "endpointFiltered": {
+          "type": "integer"
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "required": [
@@ -132,7 +195,37 @@
         "blockEvents": {
           "type": "integer"
         },
+        "noContextEvents": {
+          "type": "integer"
+        },
+        "noContextBlockedMs": {
+          "type": "integer"
+        },
+        "agentInternalEvents": {
+          "type": "integer"
+        },
+        "agentInternalBlockedMs": {
+          "type": "integer"
+        },
+        "agentInternalIdleEvents": {
+          "type": "integer"
+        },
+        "agentInternalIdleBlockedMs": {
+          "type": "integer"
+        },
+        "agentInternalContentionEvents": {
+          "type": "integer"
+        },
+        "agentInternalContentionBlockedMs": {
+          "type": "integer"
+        },
         "totalBlockEvents": {
+          "type": "integer"
+        },
+        "inScopeBlockEvents": {
+          "type": "integer"
+        },
+        "inScopeBlockedMs": {
           "type": "integer"
         },
         "blockedMs": {
@@ -149,6 +242,24 @@
         },
         "starvationEpisodes": {
           "type": "integer"
+        },
+        "starvationConfirmed": {
+          "type": "integer"
+        },
+        "starvationCandidates": {
+          "type": "integer"
+        },
+        "partialTasks": {
+          "type": "integer"
+        },
+        "noRequestContextEvents": {
+          "type": "integer"
+        },
+        "noRequestContextBlockedMs": {
+          "type": "integer"
+        },
+        "requestContext": {
+          "enum": ["present", "none"]
         },
         "unattributedEvents": {
           "type": "integer"
@@ -197,6 +308,54 @@
           "requestsAffected": {
             "type": "integer"
           },
+          "confidence": {
+            "enum": ["context", "task"]
+          },
+          "taskThread": {
+            "type": ["string", "null"]
+          },
+          "taskStartEpochMs": {
+            "type": "integer"
+          },
+          "topFrame": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "type": ["string", "null"]
+              },
+              "method": {
+                "type": ["string", "null"]
+              },
+              "file": {
+                "type": ["string", "null"]
+              },
+              "line": {
+                "type": ["integer", "null"]
+              }
+            }
+          },
+          "callerFrame": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "type": ["string", "null"]
+              },
+              "method": {
+                "type": ["string", "null"]
+              },
+              "file": {
+                "type": ["string", "null"]
+              },
+              "line": {
+                "type": ["integer", "null"]
+              }
+            }
+          },
+          "primitiveFrame": {
+            "type": ["string", "null"]
+          },
           "stacks": {
             "type": "array",
             "items": {
@@ -219,6 +378,9 @@
                 "totalMs": {
                   "type": "integer"
                 },
+                "primitiveFrame": {
+                  "type": ["string", "null"]
+                },
                 "frames": {
                   "type": "array",
                   "items": {
@@ -227,6 +389,51 @@
                 },
                 "framesOmitted": {
                   "type": "integer"
+                },
+                "confidence": {
+                  "enum": ["context", "task"]
+                },
+                "taskThread": {
+                  "type": ["string", "null"]
+                },
+                "taskStartEpochMs": {
+                  "type": "integer"
+                },
+                "topFrame": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": ["string", "null"]
+                    },
+                    "method": {
+                      "type": ["string", "null"]
+                    },
+                    "file": {
+                      "type": ["string", "null"]
+                    },
+                    "line": {
+                      "type": ["integer", "null"]
+                    }
+                  }
+                },
+                "callerFrame": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "class": {
+                      "type": ["string", "null"]
+                    },
+                    "method": {
+                      "type": ["string", "null"]
+                    },
+                    "file": {
+                      "type": ["string", "null"]
+                    },
+                    "line": {
+                      "type": ["integer", "null"]
+                    }
+                  }
                 }
               }
             }
@@ -284,6 +491,45 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "blockedWorkers": {
+            "type": "integer"
+          },
+          "requiredBlockedWorkers": {
+            "type": "integer"
+          },
+          "blockedRatio": {
+            "type": "number"
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "blockedSamples": {
+            "type": "integer"
+          },
+          "blockedThreadCount": {
+            "type": "integer"
+          },
+          "jfrSimultaneousWorkers": {
+            "type": "integer"
+          },
+          "jfrSimultaneousMs": {
+            "type": "integer"
+          },
+          "confirmationSource": {
+            "enum": ["sampler", "jfr-overlap", "jfr-simultaneous", "none"]
+          },
+          "requestContext": {
+            "enum": ["present", "none"]
+          },
+          "blockedStacks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }
@@ -304,6 +550,9 @@
         "ms": {
           "type": "integer"
         },
+        "confidence": {
+          "enum": ["none"]
+        },
         "reasons": {
           "type": "object",
           "additionalProperties": {
@@ -311,7 +560,24 @@
           }
         },
         "stacks": {
-          "type": "array"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "signature": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "durationMs": {
+                "type": "integer"
+              },
+              "confidence": {
+                "enum": ["none"]
+              }
+            }
+          }
         }
       }
     },

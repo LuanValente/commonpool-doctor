@@ -23,3 +23,72 @@ jobs:
           cache: maven
       - name: Build and validate M0
         run: bash scripts/run-m0.sh "$JAVA_HOME" ci-linux
+
+  starvation-integration:
+    name: Starvation integration (JDK 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run starvation integration (5 scenarios)
+        run: bash scripts/verify-starvation-integration.sh "$JAVA_HOME"
+      - name: Upload starvation integration artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: starvation-integration-jdk21
+          path: /tmp/cpd-starvation-integration
+          if-no-files-found: ignore
+          retention-days: 7
+
+  verify:
+    name: Verify (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - java: '21'
+            distribution: temurin
+            experimental: false
+          - java: '17'
+            distribution: temurin
+            experimental: false
+          - java: '25'
+            distribution: temurin
+            experimental: false
+          - java: '26'
+            distribution: oracle
+            experimental: true
+    continue-on-error: ${{ matrix.experimental }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Report experimental JDK limitation
+        if: matrix.experimental
+        run: |
+          echo "JDK ${{ matrix.java }} (${{ matrix.distribution }}) e experimental: falha nao bloqueia o merge; ver log do job."
+      - name: Set up JDK ${{ matrix.java }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: ${{ matrix.distribution }}
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Set up Python for schema validation
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Install jsonschema
+        run: python -m pip install jsonschema
+      - name: Full build and tests
+        run: ./mvnw -B verify
+      - name: Validate report JSON against schema
+        run: PYTHON=python bash scripts/verify-report-schema.sh
