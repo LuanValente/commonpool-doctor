@@ -83,6 +83,8 @@ final class Report {
         long attributedNanos;
         long taskEvents;
         long taskNanos;
+        long agentInternalEvents;
+        long agentInternalNanos;
         long unattributedNanos;
         long thresholdMs;
         long minMs;
@@ -117,7 +119,11 @@ final class Report {
     static final String CONFIDENCE_TASK = "task";
     static final String CONFIDENCE_NONE = "none";
 
-    /** Primeiro frame fora de java.* / jdk.* da pilha do evento de bloqueio (fato do dump). */
+    /** Frames do proprio agente (instrumentacao/emissao): overhead da ferramenta, nao da aplicacao. */
+    private static final String AGENT_PKG = "dev.commonpooldoctor.agent.";
+    private static final String BOOTSTRAP_PKG = "dev.commonpooldoctor.bootstrap.";
+
+    /** Primeiro frame fora de java.* / jdk.* / agente.* da pilha do evento de bloqueio (fato do dump). */
     static final class TopFrame {
         String className;
         String method;
@@ -168,6 +174,10 @@ final class Report {
         List<String> frames = List.of();
         String signature = "<sem stack>";
         TopFrame topFrame;
+        /** true quando todo frame nao-JDK da pilha e do proprio agente (bucket AGENT-INTERNAL). */
+        boolean agentInternal;
+        /** Worker ocioso (awaitWork nos 4 primeiros frames), lido da pilha bruta. */
+        boolean idleWait;
         String kindLabel() {
             return labelOf(kind);
         }
@@ -182,22 +192,7 @@ final class Report {
 
         /** Worker ocioso aguardando trabalho (awaitWork/runWorker): nao e bloqueio de aplicacao. */
         boolean isIdleWait() {
-            if (frames == null || frames.isEmpty()) {
-                return false;
-            }
-            // So o topo da pilha importa: todo worker tem runWorker embaixo.
-            // Idle = awaitWork nos 3 primeiros frames (park -> parkUntil ->
-            // awaitWork) sem sleep de aplicacao no topo.
-            String top = frames.get(0);
-            if (top.contains("afterSleep") || top.contains("sleep")) {
-                return false;
-            }
-            for (int i = 0; i < Math.min(4, frames.size()); i++) {
-                if (frames.get(i).contains("awaitWork")) {
-                    return true;
-                }
-            }
-            return false;
+            return idleWait;
         }
     }
 
@@ -366,6 +361,8 @@ final class Report {
         long attributedNanos = 0L;
         long taskEvents = 0L;
         long taskNanos = 0L;
+        long agentInternalEvents = 0L;
+        long agentInternalNanos = 0L;
 
         for (Block block : blocks) {
             if (block.durationMs() < minMs) {
@@ -374,6 +371,14 @@ final class Report {
             }
             if (block.workerThread() && block.isIdleWait()) {
                 discarded.merge("non-worker-thread", 1L, Long::sum);
+                continue;
+            }
+            if (block.agentInternal) {
+                // Overhead da ferramenta (ex.: contencao no TaskListenerImpl.emit ao emitir CpDTaskExec):
+                // nao e bloqueio da aplicacao. Fica FORA de endpoints, requests e do gate,
+                // mas e sempre contado no RESUMO e no JSON (nunca descartado em silencio).
+                agentInternalEvents++;
+                agentInternalNanos += block.durationNanos;
                 continue;
             }
             List<Task> threadTasks = byThread.getOrDefault(block.threadId, List.of());
@@ -512,6 +517,7 @@ final class Report {
         analysis.discarded = discarded; analysis.attributedEvents = attributedEvents;
         analysis.attributedNanos = attributedNanos;
         analysis.taskEvents = taskEvents; analysis.taskNanos = taskNanos;
+        analysis.agentInternalEvents = agentInternalEvents; analysis.agentInternalNanos = agentInternalNanos;
         analysis.unattributedNanos = unattributedNanosTotal;
         analysis.thresholdMs = thresholdMs; analysis.minMs = minMs; analysis.poolScope = poolScope;
         analysis.episodes = episodes;
@@ -519,7 +525,8 @@ final class Report {
                 ? renderJson(analysis)
                 : render(files, opts, info, tasks, endpoints, requests, unattributed,
                         unattributedReasons, discarded, attributedEvents, attributedNanos,
-                        taskEvents, taskNanos, thresholdMs, minMs, poolScope, episodes);
+                        taskEvents, taskNanos, agentInternalEvents, agentInternalNanos,
+                        thresholdMs, minMs, poolScope, episodes);
         return new Result(text, 0, analysis);
     }
 
@@ -631,28 +638,59 @@ final class Report {
         }
         b.frames = formatFrames(event);
         b.signature = signatureOf(b.frames);
-        b.topFrame = readTopFrame(event);
+        boolean[] sawToolFrame = new boolean[1];
+        List<TopFrame> appFrames = readAppFrames(event, sawToolFrame);
+        b.topFrame = appFrames.isEmpty() ? null : appFrames.get(0);
+        // AGENT-INTERNAL: ha frames do agente e nenhum frame de aplicacao na pilha.
+        b.agentInternal = appFrames.isEmpty() && sawToolFrame[0];
+        b.idleWait = readIdleWait(event);
         return b;
     }
 
-    /** Primeiro frame fora de java.* / jdk.* da pilha do evento de bloqueio. */
-    private static TopFrame readTopFrame(RecordedEvent event) {
+    /** Worker ocioso: topo nao e sleep e awaitWork aparece nos 4 primeiros frames da pilha bruta. */
+    private static boolean readIdleWait(RecordedEvent event) {
         try {
             if (event.getStackTrace() == null) {
-                return null;
+                return false;
+            }
+            List<RecordedFrame> raw = event.getStackTrace().getFrames();
+            if (raw.isEmpty()) {
+                return false;
+            }
+            String top = raw.get(0).getMethod() != null ? raw.get(0).getMethod().getName() : "";
+            if (top.contains("afterSleep") || top.contains("sleep")) {
+                return false;
+            }
+            for (int i = 0; i < Math.min(4, raw.size()); i++) {
+                if (raw.get(i).getMethod() != null && raw.get(i).getMethod().getName().contains("awaitWork")) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+        return false;
+    }
+
+    /** Pilha sem java.* e jdk.*: frames fora do agente (ate 3) e sinaliza se havia frames do agente. */
+    private static List<TopFrame> readAppFrames(RecordedEvent event, boolean[] sawToolFrame) {
+        List<TopFrame> out = new ArrayList<>();
+        try {
+            if (event.getStackTrace() == null) {
+                return out;
             }
             for (RecordedFrame frame : event.getStackTrace().getFrames()) {
-                String type = frame.getType();
+                String type = frameType(frame);
                 if (type == null || isJdkFrame(type)) {
+                    continue;
+                }
+                String className = stripClassLoader(type);
+                if (isToolFrame(className)) {
+                    sawToolFrame[0] = true;
                     continue;
                 }
                 String method = frame.getMethod() != null ? frame.getMethod().getName() : "<unknown>";
                 int line = frame.getLineNumber();
-                String className = type;
-                int slash = className.lastIndexOf('/');
-                if (slash >= 0) {
-                    className = className.substring(slash + 1);
-                }
                 String simple = className;
                 int dot = simple.lastIndexOf('.');
                 if (dot >= 0) {
@@ -663,12 +701,42 @@ final class Report {
                 f.method = method;
                 f.line = line >= 0 ? line : -1;
                 f.file = line >= 0 ? simple + ".java" : null;
-                return f;
+                out.add(f);
+                if (out.size() >= 3) {
+                    break;
+                }
             }
         } catch (RuntimeException ignored) {
-            return null;
+            return out;
         }
-        return null;
+        return out;
+    }
+
+    /**
+     * Classe do frame. RecordedFrame.getType() devolve "Interpreted" em algumas JDKs;
+     * o nome real vem de getMethod().getType().getName().
+     */
+    private static String frameType(RecordedFrame frame) {
+        try {
+            if (frame.getMethod() != null && frame.getMethod().getType() != null) {
+                String name = frame.getMethod().getType().getName();
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // usa getType()
+        }
+        return frame.getType();
+    }
+
+    private static String stripClassLoader(String type) {
+        int slash = type.lastIndexOf('/');
+        return slash >= 0 ? type.substring(slash + 1) : type;
+    }
+
+    private static boolean isToolFrame(String className) {
+        return className.startsWith(AGENT_PKG) || className.startsWith(BOOTSTRAP_PKG);
     }
 
     /** Rotulo do tipo de bloqueio para texto: jdk.ThreadSleep -> Thread.sleep. */
@@ -705,7 +773,7 @@ final class Report {
             }
             boolean lastWasJdk = false;
             for (RecordedFrame frame : event.getStackTrace().getFrames()) {
-                String type = frame.getType();
+                String type = frameType(frame);
                 boolean jdkFrame = isJdkFrame(type);
                 if (jdkFrame) {
                     if (!lastWasJdk) {
@@ -794,7 +862,7 @@ final class Report {
             Map<String, EndpointAgg> endpoints, Map<String, RequestAgg> requests,
             List<Block> unattributed, Map<String, Long> unattributedReasons,
             Map<String, Long> discarded, long attributedEvents, long attributedNanos,
-            long taskEvents, long taskNanos,
+            long taskEvents, long taskNanos, long agentInternalEvents, long agentInternalNanos,
             long thresholdMs, long minMs, String poolScope, List<StarvationEpisode> episodes) {
         StringBuilder sb = new StringBuilder();
         // 1. Cabecalho
@@ -849,15 +917,19 @@ final class Report {
         // Niveis separados explicitamente: com contexto (nivel 1), sem contexto tarefa+stack (nivel 2) e nao atribuidos (nivel 3).
         sb.append("Eventos com contexto .................. ").append(attributedEvents).append("\n");
         sb.append("Eventos sem contexto (tarefa+stack) ... ").append(taskEvents).append("\n");
+        sb.append("Eventos internos do agente ............ ").append(agentInternalEvents)
+                .append(" (fora do gate)\n");
         sb.append("Eventos de bloqueio (>= ").append(minMs).append(" ms) ........ ")
                 .append(attributedEvents + taskEvents).append("\n");
         sb.append("Eventos de bloqueio vistos (total) .... ")
-                .append(attributedEvents + taskEvents + unattributed.size())
+                .append(attributedEvents + taskEvents + agentInternalEvents + unattributed.size())
                 .append(" (com contexto ").append(attributedEvents)
                 .append(" + sem contexto ").append(taskEvents)
+                .append(" + internos do agente ").append(agentInternalEvents)
                 .append(" + nao atribuidos ").append(unattributed.size()).append(")\n");
         sb.append("Thread-time bloqueado (contexto) ...... ").append(attributedNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
         sb.append("Thread-time bloqueado (sem contexto) .. ").append(taskNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
+        sb.append("Thread-time bloqueado (agente) ........ ").append(agentInternalNanos / 1_000_000L).append(" ms (soma das duracoes)\n");
         sb.append("Bloqueio por request (p95 / p99) ...... ").append(percentile(perRequestMs, 95)).append(" ms / ")
                 .append(percentile(perRequestMs, 99)).append(" ms (contexto apenas)\n");
         sb.append("Requests afetados ..................... ").append(requests.size()).append("\n");
@@ -999,7 +1071,7 @@ final class Report {
 
         // 8. Observacoes
         sb.append("\nOBSERVACOES\n");
-        List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents, taskEvents);
+        List<String> observations = observations(info, thresholdMs, poolScope, discarded, attributedEvents, taskEvents, agentInternalEvents);
         if (observations.isEmpty()) {
             sb.append("(nenhuma)\n");
         } else {
@@ -1020,6 +1092,8 @@ final class Report {
             sb.append("atribuidos nivel 1 (contexto): ").append(attributedEvents).append("\n");
             sb.append("atribuidos nivel 2 (tarefa+stack): ").append(taskEvents).append("\n");
             sb.append("atribuidos: ").append(attributedEvents + taskEvents).append("\n");
+            sb.append("bucket AGENT-INTERNAL (frames so do agente, fora do gate): ").append(agentInternalEvents).append(" eventos / ")
+                    .append(agentInternalNanos / 1_000_000L).append(" ms\n");
         }
         return sb.toString();
     }
@@ -1129,7 +1203,9 @@ final class Report {
                 .append(", \"blockEvents\": ").append(a.attributedEvents + a.taskEvents)
                 .append(", \"noContextEvents\": ").append(a.taskEvents)
                 .append(", \"noContextBlockedMs\": ").append(a.taskNanos / 1_000_000L)
-                .append(", \"totalBlockEvents\": ").append(a.attributedEvents + a.taskEvents + a.unattributed.size())
+                .append(", \"agentInternalEvents\": ").append(a.agentInternalEvents)
+                .append(", \"agentInternalBlockedMs\": ").append(a.agentInternalNanos / 1_000_000L)
+                .append(", \"totalBlockEvents\": ").append(a.attributedEvents + a.taskEvents + a.agentInternalEvents + a.unattributed.size())
                 .append(", \"blockedMs\": ").append(a.attributedNanos / 1_000_000L)
                 .append(", \"blockedMsPerRequestP95\": ").append(percentile(perRequestMs, 95))
                 .append(", \"blockedMsPerRequestP99\": ").append(percentile(perRequestMs, 99))
@@ -1378,8 +1454,12 @@ final class Report {
     }
 
     private static List<String> observations(AgentInfo info, long thresholdMs, String poolScope,
-                                            Map<String, Long> discarded, long attributedEvents, long taskEvents) {
+                                            Map<String, Long> discarded, long attributedEvents, long taskEvents,
+                                            long agentInternalEvents) {
         List<String> out = new ArrayList<>();
+        if (agentInternalEvents > 0L) {
+            out.add(agentInternalEvents + " eventos internos do agente (ex.: contencao ao emitir CpDTaskExec) contados no RESUMO e fora do gate");
+        }
         if (taskEvents > 0L) {
             out.add(taskEvents + " eventos sem contexto atribuidos por tarefa+stack ao endpoint <sem-contexto> (configure MDC/OTel para atribuir a endpoints reais)");
         }

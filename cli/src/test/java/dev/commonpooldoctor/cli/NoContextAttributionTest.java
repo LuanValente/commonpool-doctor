@@ -1,7 +1,7 @@
 package dev.commonpooldoctor.cli;
 
-import jdk.jfr.Event;
-import jdk.jfr.Name;
+import dev.commonpooldoctor.CpDTaskExecEvent;
+import dev.commonpooldoctor.bootstrap.Bridge;
 import jdk.jfr.Recording;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,20 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class NoContextAttributionTest {
 
-    /** Mesmo nome/fields de dev.commonpooldoctor.agent.CpDTaskExec (doc 07 §1.1). */
-    @Name("dev.commonpooldoctor.CpDTaskExec")
-    static final class TaskExecEvent extends Event {
-        public String taskClass;
-        public int poolKind;
-        public long startEpochMillis;
-        public long durationNanos;
-        public String requestId;
-        public String traceId;
-        public String spanId;
-        public String endpoint;
-        public boolean sample;
-    }
-
     private static final String WORKER = "ForkJoinPool.commonPool-worker-1";
 
     private static Path recordDump(Path dir, boolean withContext, boolean withSleep) throws Exception {
@@ -46,7 +32,7 @@ final class NoContextAttributionTest {
             r.setDestination(out);
             r.setToDisk(true);
             r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
-            r.enable(TaskExecEvent.class).withoutThreshold();
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
             r.start();
             Thread worker = new Thread(() -> {
                 long startMs = System.currentTimeMillis();
@@ -57,7 +43,7 @@ final class NoContextAttributionTest {
                     busyWork();
                 }
                 long durNs = System.nanoTime() - startNs;
-                TaskExecEvent ev = new TaskExecEvent();
+                CpDTaskExecEvent ev = new CpDTaskExecEvent();
                 ev.taskClass = "demo.BrokenApp$$Lambda";
                 ev.poolKind = 0;
                 ev.startEpochMillis = startMs;
@@ -76,6 +62,54 @@ final class NoContextAttributionTest {
             r.stop();
         }
         return out;
+    }
+
+    private static Path recordAgentInternalDump(Path dir) throws Exception {
+        Path out = dir.resolve("agent-internal-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
+            r.start();
+            Thread worker = Bridge.startWorkerWithEmit();
+            worker.join();
+            r.stop();
+        }
+        return out;
+    }
+
+    private static Path recordToolThenAppDump(Path dir) throws Exception {
+        Path out = dir.resolve("tool-then-app-" + System.nanoTime() + ".jfr");
+        try (Recording r = new Recording()) {
+            r.setDestination(out);
+            r.setToDisk(true);
+            r.enable("jdk.ThreadSleep").withThreshold(Duration.ZERO).withStackTrace();
+            r.enable(CpDTaskExecEvent.class).withoutThreshold();
+            r.start();
+            Thread worker = new Thread(() -> {
+                long startMs = System.currentTimeMillis();
+                long startNs = System.nanoTime();
+                callThroughAgent();
+                long durNs = System.nanoTime() - startNs;
+                CpDTaskExecEvent ev = new CpDTaskExecEvent();
+                ev.taskClass = "demo.App$$Lambda";
+                ev.poolKind = 0;
+                ev.startEpochMillis = startMs;
+                ev.durationNanos = durNs;
+                ev.sample = false;
+                ev.commit();
+            }, WORKER);
+            worker.start();
+            worker.join();
+            r.stop();
+        }
+        return out;
+    }
+
+    /** App -> emissao do agente -> sleep: topFrame deve pular os frames do agente. */
+    private static void callThroughAgent() {
+        Bridge.exit();
     }
 
     private static void fakeRemoteCall() {
@@ -201,6 +235,59 @@ final class NoContextAttributionTest {
     }
 
     @Test
+    void agentInternalFramesGoToOwnBucketAndStayOutOfGate(@TempDir Path dir) throws Exception {
+        Path jfr = recordAgentInternalDump(dir);
+        Report.Analysis a = analyze(jfr);
+
+        assertEquals(0L, a.attributedEvents);
+        assertEquals(0L, a.taskEvents, "contencao interna do agente nao e L2 real");
+        assertEquals(1L, a.agentInternalEvents);
+        assertTrue(a.agentInternalNanos >= 80_000_000L);
+        assertTrue(a.endpoints.isEmpty());
+        assertTrue(a.requests.isEmpty());
+        assertTrue(a.unattributed.isEmpty());
+
+        StringBuilder out = new StringBuilder();
+        int code = Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25"}, out, new StringBuilder());
+        assertEquals(0, code);
+        String text = out.toString();
+        assertTrue(text.contains("Eventos internos do agente ............ 1 (fora do gate)"), text);
+        assertTrue(text.contains("Eventos sem contexto (tarefa+stack) ... 0"), text);
+        assertTrue(text.contains("Eventos de bloqueio (>= 25 ms) ........ 0"), text);
+        assertFalse(text.contains("<sem-contexto>"), text);
+
+        StringBuilder gateOut = new StringBuilder();
+        int gateCode = Main.run(new String[] {"gate", jfr.toString(), "--min-blocked-ms", "25",
+                "--fail-over", "blockedEvents=0"}, gateOut, new StringBuilder());
+        assertEquals(0, gateCode, gateOut.toString());
+        assertTrue(gateOut.toString().contains("PASS  blockedEvents: 0 (limite 0)"));
+        assertFalse(gateOut.toString().contains("sem contexto]"));
+
+        StringBuilder jsonOut = new StringBuilder();
+        int jsonCode = Main.run(new String[] {"report", jfr.toString(), "--min-blocked-ms", "25",
+                "--format", "json"}, jsonOut, new StringBuilder());
+        assertEquals(0, jsonCode);
+        String json = jsonOut.toString();
+        assertTrue(json.contains("\"agentInternalEvents\": 1"), json);
+        assertTrue(json.contains("\"agentInternalBlockedMs\": "));
+        assertFalse(json.contains("<sem-contexto>"));
+    }
+
+    @Test
+    void topFrameSkipsAgentFramesWhenAppFrameExists(@TempDir Path dir) throws Exception {
+        Path jfr = recordToolThenAppDump(dir);
+        Report.Analysis a = analyze(jfr);
+
+        assertEquals(0L, a.agentInternalEvents, "ha frame de aplicacao: e L2 real");
+        assertEquals(1L, a.taskEvents);
+        Report.EndpointAgg agg = a.endpoints.get(Report.NO_CONTEXT_ENDPOINT);
+        assertNotNull(agg);
+        assertNotNull(agg.topFrame);
+        assertEquals("callThroughAgent", agg.topFrame.method, "topFrame deve pular dev.commonpooldoctor.agent/bootstrap");
+        assertTrue(agg.topFrame.className.contains("NoContextAttributionTest"));
+    }
+
+    @Test
     void noBlockingMeansZeroInAllLevels(@TempDir Path dir) throws Exception {
         Path jfr = recordDump(dir, false, false);
         Report.Options opts = new Report.Options();
@@ -211,6 +298,7 @@ final class NoContextAttributionTest {
         Report.Analysis a = r.analysis;
         assertEquals(0L, a.attributedEvents);
         assertEquals(0L, a.taskEvents);
+        assertEquals(0L, a.agentInternalEvents);
         assertTrue(a.unattributed.isEmpty());
         assertTrue(a.endpoints.isEmpty());
         assertTrue(a.requests.isEmpty());
@@ -224,7 +312,10 @@ final class NoContextAttributionTest {
 
     @Test
     void contextFixturesKeepPreviousNumbers() throws Exception {
-        // Regressao: fixture com contexto (reports/m2/jdk21-temurin-attach = 13 atribuidos, 2 requests).
+        // Regressao: fixture com contexto (reports/m2/jdk21-temurin-attach).
+        // Antes: 13 atribuidos (7 GET /sleep + 6 GET /cpu). Os 6 de GET /cpu eram espera de
+        // monitor dentro de TaskListenerImpl.emit (overhead do agente) e agora vao ao bucket
+        // AGENT-INTERNAL; sobram 7 L1 reais e 1 request.
         Path m2 = Path.of("..", "reports", "m2", "jdk21-temurin-attach", "app.jfr");
         if (!Files.isRegularFile(m2)) {
             m2 = Path.of("reports", "m2", "jdk21-temurin-attach", "app.jfr");
@@ -234,9 +325,10 @@ final class NoContextAttributionTest {
         Report.Result r = Report.analyze(List.of(m2), opts);
         assertEquals(0, r.exitCode);
         Report.Analysis a = r.analysis;
-        assertEquals(13L, a.attributedEvents);
+        assertEquals(7L, a.attributedEvents);
         assertEquals(0L, a.taskEvents);
-        assertEquals(2, a.requests.size());
+        assertEquals(47L, a.agentInternalEvents);
+        assertEquals(1, a.requests.size());
         assertFalse(a.endpoints.containsKey(Report.NO_CONTEXT_ENDPOINT));
         for (Map.Entry<String, Report.EndpointAgg> e : a.endpoints.entrySet()) {
             assertEquals(Report.CONFIDENCE_CONTEXT, e.getValue().confidence, e.getKey());
@@ -245,10 +337,11 @@ final class NoContextAttributionTest {
         int gateCode = Main.run(new String[] {"gate", m2.toString(), "--fail-over", "blockedEvents=0"},
                 gateOut, new StringBuilder());
         assertEquals(1, gateCode);
-        assertTrue(gateOut.toString().contains("FAIL  blockedEvents: 13 (limite 0)"));
+        assertTrue(gateOut.toString().contains("FAIL  blockedEvents: 7 (limite 0)"));
         assertFalse(gateOut.toString().contains("sem contexto]"));
 
-        // Regressao MAP: reports/real-world/stress-map3.jfr = 84 atribuidos, 16 requests.
+        // Regressao MAP: reports/real-world/stress-map3.jfr = 80 L1 + 318 AGENT-INTERNAL, 16 requests
+        // (antes 84 atribuidos: 4 eram emit do agente e saem do gate).
         Path map = Path.of("..", "reports", "real-world", "stress-map3.jfr");
         if (!Files.isRegularFile(map)) {
             map = Path.of("reports", "real-world", "stress-map3.jfr");
@@ -256,8 +349,9 @@ final class NoContextAttributionTest {
         if (Files.isRegularFile(map)) {
             Report.Result mr = Report.analyze(List.of(map), new Report.Options());
             assertEquals(0, mr.exitCode);
-            assertEquals(84L, mr.analysis.attributedEvents);
+            assertEquals(80L, mr.analysis.attributedEvents);
             assertEquals(0L, mr.analysis.taskEvents);
+            assertEquals(318L, mr.analysis.agentInternalEvents);
             assertEquals(16, mr.analysis.requests.size());
             assertFalse(mr.analysis.endpoints.containsKey(Report.NO_CONTEXT_ENDPOINT));
         }

@@ -138,6 +138,12 @@
         "noContextBlockedMs": {
           "type": "integer"
         },
+        "agentInternalEvents": {
+          "type": "integer"
+        },
+        "agentInternalBlockedMs": {
+          "type": "integer"
+        },
         "totalBlockEvents": {
           "type": "integer"
         },
