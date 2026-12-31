@@ -4,18 +4,18 @@
 
 Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
 
-Status: M2 (v0.2.0) — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation, propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
+Status: 0.3.0 — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation com evidência por amostras e rede `jfr-simultaneous` no gate (D-33/D-37/D-38), propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
 
-> **Aviso (0.2.0):** a versão 0.2.0 publicada no Maven Central tem uma corrida no shutdown do JFR (`setDumpOnExit(true)` em `JfrRecorder`, ativo com `jfr.dumpPeriod > 0`, padrão 1m): em alguns encerramentos o `agent.jfr` sai com 0 bytes (`Missing chunkfile when writing recording`). A correção (D-28, remove `setDumpOnExit`) está em `develop` e no branch de patch `hotfix/0.2.1`, ainda não publicados. Enquanto isso, com 0.2.0 use `jfr.dumpPeriod=0` ou aguarde 0.2.1/0.3.0.
+> **Publicação no Maven Central:** a última versão publicada é a 0.2.1 (corrige a corrida de shutdown do JFR da 0.2.0, D-28). Os exemplos abaixo usam a 0.3.0 desta release; a publicação no Maven Central é feita pelo fluxo do `CONTRIBUTING.md` (`./mvnw -Prelease deploy` + confirmação no Central Portal).
 
 ## Instalacao (3 linhas)
 
 ```bash
-java -javaagent:commonpool-doctor-agent-0.2.0.jar=jfr.file=target/app.jfr -jar sua-app.jar
-java -jar commonpool-doctor-cli-0.2.0.jar report target/app.jfr
+java -javaagent:commonpool-doctor-agent-0.3.0.jar=jfr.file=target/app.jfr -jar sua-app.jar
+java -jar commonpool-doctor-cli-0.3.0.jar report target/app.jfr
 ```
 
-Artefatos publicados no Maven Central (`io.github.luanvalente:<artefato>:0.2.0`):
+Artefatos da release 0.3.0 (`io.github.luanvalente:<artefato>:0.3.0`; última publicada no Maven Central: `0.2.1`):
 
 | Artefato | Uso |
 |---|---|
@@ -56,7 +56,7 @@ O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do thr
 - O campo synthetic private transient Object $cpd$ctx aparece em heap dump (modo FIELD).
 - Modo MAP (attach) nao adiciona campo; usa mapa de contexto em bootstrap.
 - Overhead medido (JMH 1.37, JDK 21 Temurin, 3 warmup + 5 medição × 1 s, 1 fork; `reports/release/bench/`): cpuStream 4,09 ms sem agente / 3,80 ms FIELD / 3,43 ms MAP; forkChild 556 ns sem agente / 859 ns FIELD / 812 ns MAP; forkRoot 8,64 µs sem agente / 8,80 µs FIELD / 14,10 µs MAP. Custo do agente no fork de filho ~250–300 ns; stream CPU-bound dentro do ruído (1 fork, erro de ±5–20%).
-- Sampler de starvation (M2): episodios BLOCKED_ALL/SATURATED no relatório. OTel: captura+propagação via MethodHandle (CTX-10/INS-13 com skip documentado: sem teste ponta a ponta com agente OTel local).
+- Sampler de starvation (0.3.0): evidência por amostras e episódios BLOCKED_ALL/SATURATED no relatório; confirmação por sampler ou `jfr-simultaneous` (D-33/D-38). OTel: captura+propagação via MethodHandle (CTX-10/INS-13 com skip documentado: sem teste ponta a ponta com agente OTel local).
 - `merge` de dumps de JVMs distintas pode falhar (exit 3 com mensagem) por colisão de IDs de tipos JFR (limitação D-12).
 - Attach MAP no meio da carga não atribui tarefas que já estavam em execução no momento do attach.
 - A meta de 30 ns para fork de filho (M1) não é atingida nesta linha; o desvio fica documentado com os números medidos acima.
@@ -65,11 +65,11 @@ O endpoint GET /cpu (10k itens CPU-bound) nao aparece: sem bloqueio acima do thr
 
 ```bash
 # falha (exit 1) se qualquer request bloquear o pool
-java -jar commonpool-doctor-cli-0.2.0.jar gate app.jfr --fail-over blockedEvents=0
+java -jar commonpool-doctor-cli-0.3.0.jar gate app.jfr --fail-over blockedEvents=0
 # ou por p95 por request
-java -jar commonpool-doctor-cli-0.2.0.jar gate app.jfr --fail-over 'blockedMsPerRequestP95>50'
+java -jar commonpool-doctor-cli-0.3.0.jar gate app.jfr --fail-over 'blockedMsPerRequestP95>50'
 # JSON validável contra report-schema-v1.json
-java -jar commonpool-doctor-cli-0.2.0.jar report app.jfr --format json
+java -jar commonpool-doctor-cli-0.3.0.jar report app.jfr --format json
 ```
 
 Maven (exec-plugin apontando para o jar do CLI) e Gradle (JavaExec) seguem o mesmo comando; o doc 07 §2.5 traz os exemplos completos.
@@ -89,7 +89,7 @@ class MeuTeste {
 }
 ```
 
-Dependência: `io.github.luanvalente:commonpool-doctor-junit:0.2.0`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
+Dependência: `io.github.luanvalente:commonpool-doctor-junit:0.3.0`. O teste falha com `BlockingInCommonPoolError: <endpoint> bloqueou N ms em ForkJoinPool.commonPool-worker-X [requestId=...]` + stack. Sem o agente, o casamento é por nome da thread worker.
 
 ## Quando NAO usar
 

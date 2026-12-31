@@ -15,7 +15,7 @@ import java.util.List;
 public final class Main {
     // fallback so para execucao por classpath de classes (dev/testes);
     // no JAR empacotado vale Implementation-Version do manifesto.
-    static final String FALLBACK_VERSION = "0.3.0-SNAPSHOT";
+    static final String FALLBACK_VERSION = "0.3.0";
 
     private Main() {}
 
@@ -105,6 +105,7 @@ public final class Main {
             String arg = args.get(i);
             switch (arg) {
                 case "--fail-over" -> opts.failOverRules.add(valueArg(args, ++i, arg, err));
+                case "--allow-starvation" -> opts.allowStarvation = true;
                 case "--endpoint" -> opts.endpointFilter = valueArg(args, ++i, arg, err);
                 case "--min-blocked-ms" -> opts.minBlockedMs = longArg(args, ++i, arg, err);
                 case "--block-threshold" -> { opts.blockThresholdMs = longArg(args, ++i, arg, err); opts.blockThresholdSet = true; }
@@ -131,9 +132,27 @@ public final class Main {
         List<Report.GateRule> rules;
         try { rules = Report.parseGateRules(opts.failOverRules); }
         catch (IllegalArgumentException e) { return fail(err, e.getMessage(), 2); }
+        // D-33: por padrao qualquer episodio de starvation confirmado derruba o gate.
+        // --allow-starvation faz opt-out; uma regra explicita starvationConfirmed tambem substitui a padrao.
+        if (!opts.allowStarvation) {
+            boolean hasStarvationRule = false;
+            for (Report.GateRule r : rules) {
+                if ("starvationConfirmed".equals(r.metric)) {
+                    hasStarvationRule = true;
+                    break;
+                }
+            }
+            if (!hasStarvationRule) {
+                rules.add(new Report.GateRule("starvationConfirmed", 0L));
+            }
+        }
         Report.Result result = Report.analyze(files, opts);
         if (result.exitCode == 4) return fail(err, "nenhum evento CpD* encontrado (agente nao estava ativo)", 4);
         if (result.exitCode == 3) return fail(err, "arquivo nao e um JFR valido (ou sem eventos JFR): " + files.get(0), 3);
+        // Em --format json o relatorio JSON e a saida (stdout/-o); linhas de gate vao para stderr
+        // para nao corromper o JSON nem mudar o exit code da regra.
+        boolean json = "json".equals(opts.format);
+        Appendable gateOut = json ? err : out;
         String text;
         int code = 0;
         if (!rules.isEmpty()) {
@@ -145,28 +164,33 @@ public final class Main {
                 boolean fail = value > rule.limit;
                 if (fail) failed = true;
                 String line = Report.gateLine(result.analysis, rule, value, fail);
-                if (opts.output != null) { /* appended below */ }
-                if (opts.output == null) out.append(line);
-                else textAppend(opts, line);
+                if (json) {
+                    gateOut.append(line);
+                } else if (opts.output == null) {
+                    out.append(line);
+                } else {
+                    textAppend(opts, line);
+                }
             }
             if (Report.gateDegraded(result.analysis)) {
                 failed = true;
                 String line = "FAIL  " + Report.gateDegradedReason(result.analysis) + "\n";
-                if (opts.output == null) out.append(line); else textAppend(opts, line);
+                if (json) gateOut.append(line);
+                else if (opts.output == null) out.append(line);
+                else textAppend(opts, line);
             }
             String tail = failed ? "gate: FAIL\n" : "gate: PASS\n";
-            if (opts.output == null) out.append(tail); else textAppend(opts, tail);
+            if (json) gateOut.append(tail);
+            else if (opts.output == null) out.append(tail);
+            else textAppend(opts, tail);
             code = failed ? 1 : 0;
-            text = opts.output != null ? takeText(opts) : "";
-        } else if ("json".equals(opts.format)) {
-            text = result.text;
-            code = 0;
+            text = json ? result.text : (opts.output != null ? takeText(opts) : "");
         } else {
             text = result.text;
             code = 0;
         }
         if (opts.output != null) Files.writeString(Path.of(opts.output), text, StandardCharsets.UTF_8);
-        else if (rules.isEmpty()) out.append(text);
+        else if (rules.isEmpty() || json) out.append(text);
         return code;
     }
 

@@ -69,6 +69,7 @@ final class JfrRecorder {
                     // evento ausente nesta JDK: o CLI reaplica o threshold no join
                 }
             }
+            recording.enable(CpDTaskStart.class);
             recording.enable(CpDTaskExec.class);
             recording.enable(CpDStarvation.class);
             recording.enable(CpDAgentInfo.class);

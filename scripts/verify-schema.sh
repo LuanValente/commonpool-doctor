@@ -31,8 +31,8 @@ members() {
 members "$TMPDIR/orig.txt" > "$TMPDIR/orig.members"
 members "$TMPDIR/trans.txt" > "$TMPDIR/trans.members"
 
-comm -23 "$TMPDIR/orig.members" "$TMPDIR/trans.members" > "$TMPDIR/removed.txt"
-comm -13 "$TMPDIR/orig.members" "$TMPDIR/trans.members" > "$TMPDIR/added.txt"
+LC_ALL=C comm -23 "$TMPDIR/orig.members" "$TMPDIR/trans.members" > "$TMPDIR/removed.txt"
+LC_ALL=C comm -13 "$TMPDIR/orig.members" "$TMPDIR/trans.members" > "$TMPDIR/added.txt"
 
 removed_count="$(wc -l < "$TMPDIR/removed.txt" | tr -d ' ')"
 added_count="$(wc -l < "$TMPDIR/added.txt" | tr -d ' ')"

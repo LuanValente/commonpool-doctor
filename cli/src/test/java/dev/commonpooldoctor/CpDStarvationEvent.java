@@ -16,4 +16,9 @@ public final class CpDStarvationEvent extends Event {
     public int runningAtPeak;
     public long stealDelta;
     public boolean partial;
+    public int samples;
+    public int blockedSamples;
+    public int blockedThreadCount;
+    public int requiredBlockedWorkers;
+    public String blockedStacks;
 }
