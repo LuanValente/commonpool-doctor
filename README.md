@@ -4,9 +4,9 @@
 
 Agente Java para diagnosticar starvation do `ForkJoinPool.commonPool()` e atribuir cada bloqueio ao request de origem.
 
-Status: develop (0.4.0-SNAPSHOT; última release: 0.3.0, ainda não publicada no Maven Central — última publicada: 0.2.1) — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation com evidência por amostras e rede `jfr-simultaneous` no gate (D-33/D-37/D-38), propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
+Status: develop (0.4.0-SNAPSHOT; última release publicada: 0.3.0) — agente FIELD/MAP, JFR, CLI report/gate/merge/JSON, sampler de starvation com evidência por amostras e rede `jfr-simultaneous` no gate (D-33/D-37/D-38), propagação MDC/OTel, modo MAP maduro e extensão JUnit 5. Veja a especificação em `docs/`.
 
-> **Publicação no Maven Central:** a última versão publicada é a 0.2.1 (corrige a corrida de shutdown do JFR da 0.2.0, D-28). A 0.3.0 é a última release (GitHub) e ainda não foi publicada no Central; a publicação segue o fluxo do `CONTRIBUTING.md` (`./mvnw -Prelease deploy` + confirmação no Central Portal). Os exemplos abaixo usam a 0.3.0.
+> **Publicação no Maven Central:** a última versão publicada é a 0.3.0 (consolida o `develop` sobre o hotfix 0.2.1 — D-28, D-33 a D-38). Os artefatos 0.3.0 estão disponíveis no Central; os exemplos abaixo usam a 0.3.0.
 
 ## Instalacao (3 linhas)
 
@@ -15,7 +15,7 @@ java -javaagent:commonpool-doctor-agent-0.3.0.jar=jfr.file=target/app.jfr -jar s
 java -jar commonpool-doctor-cli-0.3.0.jar report target/app.jfr
 ```
 
-Artefatos da release 0.3.0 (`io.github.luanvalente:<artefato>:0.3.0`; última publicada no Maven Central: `0.2.1`):
+Artefatos da release 0.3.0 (`io.github.luanvalente:<artefato>:0.3.0`; publicados no Maven Central):
 
 | Artefato | Uso |
 |---|---|
