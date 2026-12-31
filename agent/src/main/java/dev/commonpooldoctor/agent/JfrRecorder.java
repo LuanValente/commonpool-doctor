@@ -56,13 +56,11 @@ final class JfrRecorder {
             // (morte abrupta preserva o ultimo dump legivel). A API nao tem dump
             // periodico: thread daemon chama dump(tmp) + rename atomico a cada periodo.
             long dumpPeriodMs = cfg.jfrDumpPeriodMillis();
-            if (dumpPeriodMs > 0L) {
-                try {
-                    recording.setDumpOnExit(true);
-                } catch (Throwable ignored) {
-                    // segue como antes (dump no stop)
-                }
-            }
+            // Nao habilitar setDumpOnExit: o hook proprio (stop + close) ja grava o
+            // destino na saida normal, e o dump periodico cobre morte abrupta.
+            // Com dump-on-exit ligado, o hook do JDK disputa com o nosso e pode
+            // reabrir o destino depois do close, falhando com "Missing chunkfile"
+            // e deixando o arquivo final com 0 bytes.
             String thresholdMs = String.valueOf(cfg.blockThresholdMs());
             for (String eventName : BLOCK_EVENTS) {
                 try {
