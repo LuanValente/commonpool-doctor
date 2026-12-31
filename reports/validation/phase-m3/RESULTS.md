@@ -186,3 +186,63 @@ Fase 0 (o total de eventos não atribuídos inclui esses sleeps de ~4 s).
 Resposta esperada do cenário (para a avaliação cega da Fase 5) adicionada a
 `expected/scenarios.json` sob `j-jenkins`, fora dos artefatos.
 
+
+## Fase 4 - contenção interna do agente (isolamento)
+
+Objetivo: separar no bucket AGENT-INTERNAL o que é o sleep do próprio `StarvationSampler`, o
+sleep do thread de dump periódico e a contenção real ao emitir `CpDTaskExec`, e confirmar que
+esse bucket fica fora do gate e não infla L1/L2.
+
+Método: runner com `-ExtraAgentArgs` (anexado após `starvation.minDuration=500ms`), em dois
+blocos: idle de 10 s (dump em t=5) e `ratelimit` curto (`n=56`, `block=500`, 1 request
+sequencial, dump em t=3), porta 18090. Todos os `report.json` validam contra
+`report-schema-v1.json`.
+
+### Idle 10 s (sem requisições ao pool)
+
+| variante | L1 | internos (ms) | não atribuídos (ms) | episódios | gate |
+|---|---|---|---|---|---|
+| padrão (`eventMode=sample`) | 0 | 151 (16396) | 43 (60483) | 0 | PASS |
+| `task.eventMode=all` | 0 | 138 (14942) | 41 (58156) | 0 | PASS |
+| `task.eventMode=off` | 0 | 139 (15059) | 44 (60795) | 0 | PASS |
+| `starvation.enabled=false` | 0 | 0 (0) | 45 (61432) | 0 | PASS |
+| `starvation.enabled=false,task.eventMode=off` | 0 | 0 (0) | 47 (61038) | 0 | PASS |
+| `jfr.dumpPeriod=4s` | 0 | 155 (32696) | 45 (60433) | 0 | PASS |
+
+### Ratelimit curto (`n=56`, `block=500 ms`, 1 request)
+
+| variante | wall (ms) | L1 (ms) | internos (ms) | não atribuídos | episódios | gate |
+|---|---|---|---|---|---|---|
+| padrão | 4305 | 49 (25166) | 110 (11648) | 43 | 1 BLOCKED_ALL | FAIL 49 |
+| `task.eventMode=all` | 4235 | 49 (25210) | 96 (10378) | 39 | 1 BLOCKED_ALL | FAIL 49 |
+| `task.eventMode=off` | 4230 | 0 (0) | 97 (10548) | 91 | 1 BLOCKED_ALL | PASS 0 |
+| `starvation.enabled=false` | 4490 | 48 (24670) | 6 (234) | 40 | 0 | FAIL 48 |
+
+### Achados
+
+1. **Sleep do sampler domina o bucket interno.** Em idle padrão, 151 dos 151 eventos
+   internos são `jdk.ThreadSleep` na thread `commonpool-doctor-sampler`
+   (`Thread.sleep <- StarvationSampler.sleepQuietly <- StarvationSampler.loop`), ~100 ms cada
+   com o intervalo de 100 ms do runner. No ratelimit padrão, 104/11648 ms dos 110/11648 ms são
+   sampler e 6/169 ms são `JavaMonitorWait` em `TaskListenerImpl.emit`. Variar
+   `task.eventMode` (sample/all/off) não remove esse sleep: o volume acompanha a duração da
+   janela, não a emissão de tarefas.
+2. **Contenção real de emissão é pequena e visível sem sampler.** Com
+   `starvation.enabled=false` o idle zera os internos; no ratelimit aparecem 6
+   `JavaMonitorWait` de ~39 ms (234 ms no total) em `TaskListenerImpl.emit` chamado por
+   `Bridge.exit` (contenção no commit do evento JFR sob concorrência). Fica fora do gate e
+   não altera a atribuição L1 (48 eventos nesta execução; a variação 48/49 entre execuções
+   vem de help-join/timing, não do sampler).
+3. **Dump periódico cria sleeps internos.** `jfr.dumpPeriod=4s` cria a thread
+   `commonpool-doctor-dump`, cujos sleeps de ~4 s entram no bucket interno (4 eventos /
+   16153 ms extras; total 155 / 32696 ms). Sem erro de dump, sem impacto em L1 (0 em idle),
+   mas o relatório passa a contabilizar o dump como evento interno.
+4. **`task.eventMode=off` zera a atribuição.** Sem `CpDTaskExec` não há spans de tarefa:
+   L1=0, tudo vira não atribuído (91 eventos) e o gate (blockedEvents=0) retorna PASS mesmo
+   com bloqueio real; a detecção independente de starvation continua apontando 1
+   BLOCKED_ALL (4795 ms, peakQueued=15). Portanto `off` não serve para atribuição — apenas
+   diagnóstico/controle.
+5. **Texto do CLI corrigido.** A observação passou de
+   "(ex.: contenção ao emitir CpDTaskExec)" para "(threads do próprio agente, ex.: sleep do
+   StarvationSampler ou contenção ao emitir CpDTaskExec)" (e o comentário no código
+   correspondente). JSON/schema não mudaram; testes do CLI passam.
