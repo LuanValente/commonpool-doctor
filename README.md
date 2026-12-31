@@ -13,7 +13,7 @@ java -javaagent:commonpool-doctor-agent-0.2.0.jar=jfr.file=target/app.jfr -jar s
 java -jar commonpool-doctor-cli-0.2.0.jar report target/app.jfr
 ```
 
-Artefatos publicados no Maven Central (`io.github.luanvalente`):
+Artefatos publicados no Maven Central (`io.github.luanvalente:<artefato>:0.2.0`):
 
 | Artefato | Uso |
 |---|---|
