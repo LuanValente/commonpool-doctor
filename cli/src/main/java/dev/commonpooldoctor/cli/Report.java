@@ -390,7 +390,9 @@ final class Report {
                 continue;
             }
             if (block.agentInternal) {
-                // Overhead da ferramenta (ex.: contencao no TaskListenerImpl.emit ao emitir CpDTaskExec):
+                // Overhead da ferramenta (qualquer bloqueio em thread do proprio agente: sleep do
+                // StarvationSampler, sleep do thread de dump periodico, contencao no
+                // TaskListenerImpl.emit ao emitir CpDTaskExec):
                 // nao e bloqueio da aplicacao. Fica FORA de endpoints, requests e do gate,
                 // mas e sempre contado no RESUMO e no JSON (nunca descartado em silencio).
                 agentInternalEvents++;
@@ -1507,7 +1509,7 @@ final class Report {
                                             long agentInternalEvents) {
         List<String> out = new ArrayList<>();
         if (agentInternalEvents > 0L) {
-            out.add(agentInternalEvents + " eventos internos do agente (ex.: contencao ao emitir CpDTaskExec) contados no RESUMO e fora do gate");
+            out.add(agentInternalEvents + " eventos internos do agente (threads do proprio agente, ex.: sleep do StarvationSampler ou contencao ao emitir CpDTaskExec) contados no RESUMO e fora do gate");
         }
         if (taskEvents > 0L) {
             out.add(taskEvents + " eventos sem contexto atribuidos por tarefa+stack ao endpoint <sem-contexto> (configure MDC/OTel para atribuir a endpoints reais)");
