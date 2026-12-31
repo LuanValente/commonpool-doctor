@@ -246,3 +246,96 @@ sequencial, dump em t=3), porta 18090. Todos os `report.json` validam contra
    "(ex.: contenção ao emitir CpDTaskExec)" para "(threads do próprio agente, ex.: sleep do
    StarvationSampler ou contenção ao emitir CpDTaskExec)" (e o comentário no código
    correspondente). JSON/schema não mudaram; testes do CLI passam.
+
+
+## Fase 5 - comparação cega: CLI vs JFR (proxy de JMC) vs thread dump
+
+Pacotes cegos em `artifacts/phase5/packages/case-01..06` (ignorados no git), gerados por
+`scripts/phase5_package.py` a partir de execuções novas com nomes neutros. Cada pacote
+contém apenas `recording.jfr`, três `thread-dump-*.txt` e um README genérico; nenhum log,
+relatório ou resposta. O mapeamento pacote → cenário fica separado em
+`expected/phase5-key.json`. `scripts/phase5_eval.py` lê só os pacotes (não lê
+`expected/`) e grava `artifacts/phase5/answers.json`; `scripts/phase5_score.py` compara
+com `expected/scenarios.json` e grava `artifacts/phase5/scored.json`. Todos os seis
+`report.json` validam contra o schema.
+
+Mapeamento usado (guardado fora dos pacotes): case-01=j-jenkins, case-02=d-cpu,
+case-03=b-socket, case-04=e-idle, case-05=a-ratelimit, case-06=c-lock.
+
+**Ressalva de ferramenta**: JMC GUI não está instalado nesta máquina (`jmc` ausente do
+PATH e de `Program Files`). A coluna "JFR manual" é um proxy: extração via
+`jfr print` do JDK sobre o mesmo recording (eventos JDK de bloqueio ≥ 10 ms em workers
+do commonPool, ignorando espera ociosa `awaitWork`), sem usar os eventos custom
+`CpDTaskExec`. Não é um humano usando JMC nem mede tempo de investigação humana; o
+script foi escrito conhecendo o formato das pilhas, então a acurácia do proxy é
+otimista. A coluna "thread dump" é um parser dos três dumps do pacote. Os tempos de
+execução dos scripts (CLI ~0,5–1,2 s; JFR ~0,5–1,0 s; parser de dump ~0,05–0,08 s) não
+são comparáveis a tempo humano e não são usados como prova de velocidade.
+
+### Resultado por cenário
+
+| pacote | cenário | CLI | JFR manual (proxy) | thread dump |
+|---|---|---|---|---|
+| case-01 | j-jenkins | OK | falta endpoint | falta endpoint |
+| case-02 | d-cpu | OK | OK | OK |
+| case-03 | b-socket | falta causa raiz (primitivo socket) | falta endpoint | falta endpoint |
+| case-04 | e-idle | OK | OK | OK |
+| case-05 | a-ratelimit | OK | falta endpoint | falta endpoint |
+| case-06 | c-lock | OK | falta endpoint | falta endpoint |
+
+### Acertos por campo (6 cenários)
+
+| método | causa raiz | chamador | endpoint | workers bloqueados | veredito (gate) |
+|---|---|---|---|---|---|
+| CLI | 5/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| JFR manual (proxy) | 6/6 | 6/6 | 2/6 | 6/6 | 6/6 |
+| thread dump | 6/6 | 6/6 | 2/6 | 6/6 | 6/6 |
+
+O 2/6 de endpoint em JFR/dump são só os dois negativos (onde `-` é a resposta certa):
+nos quatro positivos ambos acertam 0/4, enquanto o CLI acerta 4/4
+(`GET /orders/repair` ou `GET /probes/run`).
+
+### Onde o CLI ganha (mensurável)
+
+1. **Atribuição a endpoint**: 4/4 positivos contra 0/4 de JFR manual e thread dump, via
+   contexto MDC/tarefa; os negativos ficam `-`.
+2. **Quantificação por stack**: `blockedMs` e número de eventos por endpoint/stack
+   (ex.: case-05 193828 ms / 48 eventos; case-06 211668 ms / 7 eventos; case-01 197963 ms
+   / 49 eventos; case-03 197994 ms / 56 eventos). O JFR manual chega a valores equivalentes
+   (diferença ≤ 1 ms nos positivos) somando eventos JDK, mas sem endpoint/request; thread
+   dump não tem duração nem contagem (só instantâneos).
+3. **Contexto de request e starvation**: `requestsAffected`, episódios de starvation e
+   `gate` com código de saída em um comando; JFR/dump exigem correlação manual/script.
+
+### Onde o CLI perde (registrado honestamente)
+
+1. **b-socket (case-03): primitivo de bloqueio omitido.** O stack do CLI é
+   `RepairController.doBlocking(RepairController.java:230)`; os frames JDK
+   (`SocketInputStream.read`) são filtrados, então o relatório não distingue leitura de
+   socket de outras chamadas em `doBlocking` sem o código-fonte. JFR manual e thread dump
+   mostram `SocketInputStream.read / RepairController.doBlocking` e acertam a causa raiz.
+   O CLI ainda aponta o chamador (`doBlocking`) e o endpoint, mas perde o primitivo.
+2. **Help-join fora do nível 1.** No case-05 (a-ratelimit) o CLI atribui 48 eventos
+   (193828 ms) ao endpoint e deixa 8 eventos de `RateLimitHandler.waitUntilReset` (~32 s)
+   em `unattributed.outside-task` (thread do request); no case-01 (j-jenkins) são 49 L1 e
+   7 `GitHubRateLimitHandler$Wait.onError` no não atribuído. O thread dump mostra a thread
+   `http-nio-*` bloqueada no mesmo método; o CLI lista o stack no bucket não atribuído,
+   mas não o atribui ao endpoint/request. Isso também explica a variação 48–50 eventos
+   entre execuções do mesmo cenário.
+3. **Starvation com falso positivo/classificação errada.** case-02 (d-cpu) gera episódio
+   `SATURATED` com `peakQueued=0` (sem bloqueio, gate PASS); case-03 (b-socket), com 7/7
+   workers bloqueados em socket, gera `SATURATED peakQueued=0` em vez de `BLOCKED_ALL`.
+   JFR manual e thread dump classificam corretamente como sem bloqueio / todos os workers
+   presos. Alvo da recalibração da Fase 6.
+
+### Conclusão da Fase 5
+
+O CLI ganha em atribuição a endpoint (4/4 vs 0/4), quantificação exata por stack e
+veredito de gate em um comando — algo que JMC/JFR manual e thread dump não entregam
+sozinhos. Perde em detalhe do primitivo JDK quando o bloqueio não tem método de aplicação
+no topo (socket), em atribuição de help-join e na regra de starvation (falso positivo em
+CPU e SATURATED em socket). A comparação com JMC é um proxy via `jfr` CLI, não a GUI
+real; portanto o critério "vence JMC + thread dump em algo mensurável" fica **atendido
+apenas parcialmente**: vitória clara em endpoint/quantificação/automação contra o
+recording e os dumps, sem alegação de vitória em tempo humano nem contra a análise
+automática do JMC (não executada).
