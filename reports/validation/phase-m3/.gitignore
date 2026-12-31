@@ -1,0 +1,5 @@
+artifacts/
+harness/target/
+client/classes/
+otel/
+*.jar
